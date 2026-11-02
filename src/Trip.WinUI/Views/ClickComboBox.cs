@@ -22,7 +22,8 @@ public sealed class ClickComboBox : ComboBox
         // By default the drop-down is a separate popup window. When it appears under a stationary
         // pointer nothing claims that window's cursor, so Windows keeps the last one shown, often the
         // busy cursor. Hosting the list inside the main window keeps it on the window's own cursor handling.
-        if (GetTemplateChild("Popup") is Popup popup) popup.ShouldConstrainToRootBounds = true;
+        // The property cannot change while the popup is open (a template can be re-applied at any time).
+        if (GetTemplateChild("Popup") is Popup { IsOpen: false } popup) popup.ShouldConstrainToRootBounds = true;
     }
     protected override void OnPointerWheelChanged(PointerRoutedEventArgs e) { }
     protected override DependencyObject GetContainerForItemOverride() => new ArrowComboBoxItem();
