@@ -85,6 +85,15 @@
       <SolidColorBrush x:Key="AccentBannerBrush" Color="#2D65A6" />
       <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
       <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
+      <!-- Fluent type ramp sizes. Microsoft YaHei UI has no SemiBold face, so Chinese headings use Bold
+           (SemiBold falls back to Regular); Latin-only numbers keep Segoe UI Variable SemiBold. -->
+      <Style x:Key="PageHeadingStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="28" /><Setter Property="FontWeight" Value="Bold" /><Setter Property="LineHeight" Value="36" /></Style>
+      <Style x:Key="SectionHeadingStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="20" /><Setter Property="FontWeight" Value="Bold" /><Setter Property="LineHeight" Value="28" /></Style>
+      <Style x:Key="CardHeadingStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="16" /><Setter Property="FontWeight" Value="Bold" /><Setter Property="LineHeight" Value="22" /></Style>
+      <Style x:Key="CaptionStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="12" /><Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" /></Style>
+      <Style x:Key="MetricValueStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="28" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+      <!-- Cards nested inside the 12 px page surface use a smaller 8 px radius and the Fluent card stroke. -->
+      <Style x:Key="PanelCardStyle" TargetType="Border"><Setter Property="Background" Value="{ThemeResource PanelSurface}" /><Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="8" /></Style>
       <Style x:Key="DaySelectorStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
         <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="8"/>
       </Style>
@@ -126,7 +135,9 @@
           </Grid>
         </ControlTemplate></Setter.Value></Setter>
       </Style>
-      <FontFamily x:Key="ContentControlThemeFontFamily">Microsoft YaHei UI</FontFamily>
+      <!-- Controls use the same face as plain text: Segoe UI Variable for Latin and digits, Microsoft YaHei UI for Chinese.
+           Previously buttons rendered Latin text in YaHei while TextBlocks used Segoe UI Variable. -->
+      <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable Text, Microsoft YaHei UI</FontFamily>
       <FontFamily x:Key="SymbolThemeFontFamily">Segoe Fluent Icons</FontFamily>
     </ResourceDictionary>
   </Application.Resources>

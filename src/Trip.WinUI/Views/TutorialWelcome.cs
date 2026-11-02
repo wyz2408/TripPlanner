@@ -19,7 +19,7 @@ public sealed class TutorialWelcome : Grid
         var body = new StackPanel { Spacing = 18 };
         var icon = new FontIcon { Glyph = "\uE8AB", FontSize = 38, HorizontalAlignment = HorizontalAlignment.Left };
         body.Children.Add(icon);
-        body.Children.Add(new TextBlock { Text = "欢迎使用旅行规划", FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(new TextBlock { Text = "欢迎使用旅行规划", FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
         body.Children.Add(new TextBlock { Text = "从第一天的安排开始，整理你的下一段旅程。", FontSize = 16, TextWrapping = TextWrapping.Wrap });
         body.Children.Add(new TextBlock { Text = "接下来，我们会带你在实际界面中创建项目、添加行程日和行程模块。每完成一次操作，引导会自动进入下一步。", FontSize = 14, LineHeight = 24, TextWrapping = TextWrapping.Wrap });
         body.Children.Add(new TextBlock { Text = "以后也可以在设置中重新开始教程。", FontSize = 13, Opacity = .75, TextWrapping = TextWrapping.Wrap });

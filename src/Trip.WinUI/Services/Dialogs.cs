@@ -27,7 +27,7 @@ public sealed class Dialogs
                 return;
             }
             using var editor = new FormEditor(form);
-            var dialog = new PlannerDialog { Title = new TextBlock { Text = form.Title, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold }, Content = editor, CloseButtonText = "取消", PrimaryButtonText = form.SubmitLabel, DefaultButton = ContentDialogButton.Primary, XamlRoot = NativeApp.Main.RootElement.XamlRoot, RequestedTheme = NativeApp.Main.RootElement.RequestedTheme };
+            var dialog = new PlannerDialog { Title = new TextBlock { Text = form.Title, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold }, Content = editor, CloseButtonText = "取消", PrimaryButtonText = form.SubmitLabel, DefaultButton = ContentDialogButton.Primary, XamlRoot = NativeApp.Main.RootElement.XamlRoot, RequestedTheme = NativeApp.Main.RootElement.RequestedTheme };
             dialog.Resources["ContentDialogMaxWidth"] = 760d; bool saved = false;
             form.Saved += () => saved = true;
             dialog.PrimaryButtonClick += async (_, e) => { var deferral = e.GetDeferral(); e.Cancel = true; try { await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)form.SaveCommand).ExecuteAsync(null); if (saved) { e.Cancel = false; } } finally { deferral.Complete(); } };
@@ -43,7 +43,7 @@ public sealed class Dialogs
         grid.ColumnDefinitions.Add(new()); grid.ColumnDefinitions.Add(new());
         var dialog = new PlannerDialog { Content = grid, XamlRoot = NativeApp.Main.RootElement.XamlRoot, RequestedTheme = NativeApp.Main.RootElement.RequestedTheme };
         var heading = new Grid { Width = 460, HorizontalAlignment = HorizontalAlignment.Stretch }; heading.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) }); heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        heading.Children.Add(new TextBlock { Text = form.Title, FontSize = 22, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        heading.Children.Add(new TextBlock { Text = form.Title, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
         var close = new Button { Content = new FontIcon { Glyph = "\uE8BB", FontSize = 17 }, Width = 40, Height = 40, Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(8, 2, 8, 2) }; Grid.SetColumn(close, 1); close.Click += (_, _) => dialog.Hide(); heading.Children.Add(close); dialog.Title = heading;
         dialog.Resources["ContentDialogMaxWidth"] = 620d;
         int index = 0;

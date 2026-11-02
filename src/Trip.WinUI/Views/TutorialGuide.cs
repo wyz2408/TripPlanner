@@ -14,7 +14,7 @@ public sealed class TutorialGuide : Grid, IDisposable
     readonly MainViewModel vm;
     readonly Action finished;
     readonly Action<int> highlight;
-    readonly TextBlock heading = new() { FontSize = 17, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+    readonly TextBlock heading = new() { FontSize = 17, FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap };
     readonly TextBlock detail = new() { TextWrapping = TextWrapping.Wrap, LineHeight = 22 };
     readonly TextBlock progress = new() { FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock target = new() { FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 255, 255)) };

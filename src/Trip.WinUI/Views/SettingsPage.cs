@@ -13,9 +13,9 @@ public sealed class SettingsPage : Grid
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
         var goBack = new Button { Content = "← 返回" }; goBack.Click += (_, _) => back(); header.Children.Add(goBack);
         Children.Add(header);
-        Children.Add(new TextBlock { Text = "设置", FontSize = 26, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
+        Children.Add(new TextBlock { Text = "设置", FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center });
         var body = new StackPanel { Spacing = 22, MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Stretch };
-        body.Children.Add(new TextBlock { Text = "外观", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        body.Children.Add(new TextBlock { Text = "外观", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
         var theme = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24 };
         foreach (var (mode, label, glyph) in new[] { ("System", "跟随系统", "\uE770"), ("Light", "浅色", "\uE706"), ("Dark", "深色", "\uE708") })
         {
@@ -28,11 +28,11 @@ public sealed class SettingsPage : Grid
         }
         body.Children.Add(Panel(theme));
         body.SizeChanged += (_, _) => theme.Orientation = body.ActualWidth < 560 ? Orientation.Vertical : Orientation.Horizontal;
-        body.Children.Add(new TextBlock { Text = "使用教程", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) });
+        body.Children.Add(new TextBlock { Text = "使用教程", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Margin = new Thickness(0, 12, 0, 0) });
         var tutorial = new Button { Content = "重新开始教程", MinHeight = 40 };
         tutorial.Click += (_, _) => startTutorial?.Invoke();
         body.Children.Add(Panel(tutorial));
-        body.Children.Add(new TextBlock { Text = "关于", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 24, 0, 0) });
+        body.Children.Add(new TextBlock { Text = "关于", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Margin = new Thickness(0, 24, 0, 0) });
         var about = new StackPanel { Spacing = 20 };
         foreach (var (label, value) in new[] { ("软件名称", "旅行规划"), ("软件版本", "1.0.0"), ("项目格式", ".trip v4") })
         {

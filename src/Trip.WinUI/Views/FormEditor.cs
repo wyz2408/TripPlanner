@@ -222,7 +222,7 @@ public sealed class FormEditor : Grid, IDisposable
 
     static TextBlock Heading(string text)
     {
-        var heading = new TextBlock { Text = text, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        var heading = new TextBlock { Text = text, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.Bold };
         void Paint() => heading.Foreground = Palette.Get("SectionHeadingBrush", heading);
         heading.Loaded += (_,_) => Paint(); heading.ActualThemeChanged += (_,_) => Paint(); return heading;
     }

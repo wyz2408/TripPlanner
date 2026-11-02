@@ -24,7 +24,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(MainViewModel vm)
     {
-        ViewModel = vm; InitializeComponent(); Root.DataContext = vm; PaneContent.DataContext = vm; Title = "旅行规划"; AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico")); SystemBackdrop = new DesktopAcrylicBackdrop(); ExtendsContentIntoTitleBar = true; SetTitleBar(TitleDrag); var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        ViewModel = vm; InitializeComponent(); Root.DataContext = vm; PaneContent.DataContext = vm; Title = "旅行规划"; AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico")); TitleIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"))); SystemBackdrop = new DesktopAcrylicBackdrop(); ExtendsContentIntoTitleBar = true; SetTitleBar(TitleDrag); var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         int width = (int)(area.Width * .88), height = (int)(area.Height * .88);
         AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height)); AppWindow.Closing += OnClosing;
         if (AppWindow.Presenter is OverlappedPresenter presenter)

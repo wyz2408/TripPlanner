@@ -43,7 +43,7 @@ public sealed class PdfPage : Grid, IDisposable
         ColumnDefinitions.Add(new() { Width = new GridLength(210) }); ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         var heading = new Grid(); heading.ColumnDefinitions.Add(new()); heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
-        var close = new Button { Content = "← 返回行程" }; close.Click += (_, _) => back(); title.Children.Add(close); title.Children.Add(new TextBlock { Text = "导出 PDF", FontSize = 26, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold }); heading.Children.Add(title); SetColumn(pageCount, 1); heading.Children.Add(pageCount); SetColumnSpan(heading, 2); Children.Add(heading);
+        var close = new Button { Content = "← 返回行程" }; close.Click += (_, _) => back(); title.Children.Add(close); title.Children.Add(new TextBlock { Text = "导出 PDF", FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.Bold }); heading.Children.Add(title); SetColumn(pageCount, 1); heading.Children.Add(pageCount); SetColumnSpan(heading, 2); Children.Add(heading);
         var options = new StackPanel { Spacing = 18 };
         mode = new ClickComboBox { Header = "文档类型", HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = ExportService.Modes.Where(x => x.Key != "budget" || project.Features().B("budget")).Select(x => new Choice(x.Key, x.Value)).ToList(), DisplayMemberPath = "Label", SelectedValuePath = "Key", SelectedValue = "itinerary" };
         options.Children.Add(mode); options.Children.Add(costs); options.Children.Add(notes); options.Children.Add(each);
