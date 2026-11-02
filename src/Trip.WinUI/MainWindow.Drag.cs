@@ -222,7 +222,16 @@ public sealed partial class MainWindow
         }
         pointerDirty = true; e.Handled = true;
     }
-    void MoveGhost() { if (dragGhost != null) { Canvas.SetLeft(dragGhost, dragPoint.X - dragAnchor.X); Canvas.SetTop(dragGhost, dragPoint.Y - dragAnchor.Y); } }
+    void MoveGhost()
+    {
+        if (dragGhost == null) return;
+        // Keep the floating card inside the day's timeline so it never leaves the window.
+        // Auto-scroll and drop targeting still use the real pointer position.
+        var area = Modules.TransformToVisual(Root).TransformBounds(new Rect(0, 0, Modules.ActualWidth, Modules.ActualHeight));
+        double left = Math.Clamp(dragPoint.X - dragAnchor.X, area.Left, Math.Max(area.Left, area.Right - dragGhost.Width));
+        double top = Math.Clamp(dragPoint.Y - dragAnchor.Y, area.Top, Math.Max(area.Top, area.Bottom - dragGhost.Height));
+        Canvas.SetLeft(dragGhost, left); Canvas.SetTop(dragGhost, top);
+    }
     void KeepDragViewport(object? sender, ScrollViewerViewChangedEventArgs e)
     {
         if (!IsDragging || dragScroll == null || finishingDrag) return;
