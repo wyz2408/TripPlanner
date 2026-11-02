@@ -225,15 +225,12 @@ public sealed partial class MainWindow
     void MoveGhost()
     {
         if (dragGhost == null) return;
-        // The card follows the pointer freely inside the day's timeline (its edges may overflow);
-        // past the edge it trails with resistance and stops, so it can never be dragged out of sight.
+        // The card tracks the pointer 1:1 anywhere in the window. Only when the pointer leaves the
+        // window does it stop at the edge, since it cannot be drawn outside and would vanish from sight.
         // Auto-scroll and drop targeting still use the real pointer position.
-        var area = Modules.TransformToVisual(Root).TransformBounds(new Rect(0, 0, Modules.ActualWidth, Modules.ActualHeight));
-        double x = Elastic(dragPoint.X, area.Left, area.Right), y = Elastic(dragPoint.Y, area.Top, area.Bottom);
+        double x = Math.Clamp(dragPoint.X, 0, Root.ActualWidth), y = Math.Clamp(dragPoint.Y, 0, Root.ActualHeight);
         Canvas.SetLeft(dragGhost, x - dragAnchor.X); Canvas.SetTop(dragGhost, y - dragAnchor.Y);
     }
-    static double Elastic(double value, double min, double max) =>
-        value < min ? min - Math.Min(48, (min - value) * .3) : value > max ? max + Math.Min(48, (value - max) * .3) : value;
     void KeepDragViewport(object? sender, ScrollViewerViewChangedEventArgs e)
     {
         if (!IsDragging || dragScroll == null || finishingDrag) return;
