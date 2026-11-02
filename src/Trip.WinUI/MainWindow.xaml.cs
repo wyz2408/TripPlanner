@@ -50,9 +50,12 @@ public sealed partial class MainWindow : Window
             }
         };
     }
+    bool? budgetNarrow;
     void OnBudgetSizeChanged(object sender, SizeChangedEventArgs e)
     {
         bool narrow = BudgetCharts.ActualWidth < 920;
+        // Only re-lay out the chart grid when it actually crosses the breakpoint.
+        if (budgetNarrow == narrow) return; budgetNarrow = narrow;
         var second = (FrameworkElement)BudgetCharts.Children[1]; Grid.SetColumn(second, narrow ? 0 : 1); Grid.SetRow(second, narrow ? 1 : 0);
         BudgetCharts.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
     }

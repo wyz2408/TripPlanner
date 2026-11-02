@@ -27,6 +27,7 @@ public sealed class PdfPage : Grid, IDisposable
     readonly SemaphoreSlim generateGate = new(1, 1);
     readonly SemaphoreSlim renderGate = new(2, 2);
     readonly List<string> temporary = [];
+    readonly Microsoft.UI.Dispatching.DispatcherQueueTimer resizeSettle;
     Windows.Data.Pdf.PdfDocument? document;
     PrintLayout? layout;
     int revision;
@@ -51,7 +52,10 @@ public sealed class PdfPage : Grid, IDisposable
         var optionsScroll = new ScrollViewer { Content = options, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; SetRow(optionsScroll, 1); Children.Add(optionsScroll);
         preview.ItemTemplate = (DataTemplate)XamlReader.Load("<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Border Background='White' Margin='12,12,12,20' BorderBrush='{ThemeResource PaperStrokeBrush}' BorderThickness='1' CornerRadius='2'><Image Width='{Binding Width}' Height='{Binding Height}' Stretch='Uniform'/></Border></DataTemplate>");
         preview.ContainerContentChanging += OnSheet;
-        preview.SizeChanged += (_, _) => { if (document != null) SetSheets(); };
+        // Re-laying out the sheets re-renders every visible page, so wait until a window resize settles.
+        resizeSettle = DispatcherQueue.CreateTimer(); resizeSettle.Interval = TimeSpan.FromMilliseconds(150); resizeSettle.IsRepeating = false;
+        resizeSettle.Tick += (_, _) => { if (!disposed && document != null) SetSheets(); };
+        preview.SizeChanged += (_, _) => { if (document != null) { resizeSettle.Stop(); resizeSettle.Start(); } };
         ScrollViewer.SetHorizontalScrollBarVisibility(preview, ScrollBarVisibility.Disabled);
         var paper = new Border { CornerRadius = new CornerRadius(12), Child = preview };
         void Stage() => paper.Background = Palette.Get("PreviewStageBrush", this);
@@ -67,7 +71,7 @@ public sealed class PdfPage : Grid, IDisposable
         if (document == null || layout == null) return;
         double width = Math.Clamp(preview.ActualWidth - 64, 240, 1000);
         var sheets = Enumerable.Range(0, (int)document.PageCount).Select(i => new Sheet((uint)i, width, width * layout.Height / layout.Width)).ToList();
-        if (preview.ItemsSource is List<Sheet> old && old.Count == sheets.Count && Math.Abs(old[0].Width - width) < 1) return;
+        if (preview.ItemsSource is List<Sheet> old && old.Count == sheets.Count && (old.Count == 0 || Math.Abs(old[0].Width - width) < 1)) return;
         preview.ItemsSource = sheets; pageCount.Text = $"{sheets.Count} 页 · A4";
     }
     async void OnSheet(ListViewBase sender, ContainerContentChangingEventArgs args)
@@ -132,5 +136,5 @@ public sealed class PdfPage : Grid, IDisposable
         try { foreach (var path in Directory.EnumerateFiles(Path.GetTempPath(), "TripPlanner-*.pdf")) if (File.GetLastWriteTimeUtc(path) < DateTime.UtcNow.AddHours(-1)) TryDelete(path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
-    public void Dispose() { disposed = true; revision++; preview.ItemsSource = null; document = null; foreach (var path in temporary) TryDelete(path); }
+    public void Dispose() { disposed = true; revision++; resizeSettle.Stop(); preview.ItemsSource = null; document = null; foreach (var path in temporary) TryDelete(path); }
 }
