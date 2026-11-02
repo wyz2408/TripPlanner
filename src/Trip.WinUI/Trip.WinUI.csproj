@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>TripPlanner.WinUI</AssemblyName>
+    <RootNamespace>Trip.WinUI</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="Assets\*.ico" CopyToOutputDirectory="PreserveNewest"/>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001"/>
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654"/>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0"/>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1"/>
+    <ProjectReference Include="..\Trip.Core\Trip.Core.csproj"/>
+    <ProjectReference Include="..\Trip.Storage\Trip.Storage.csproj"/>
+    <ProjectReference Include="..\Trip.Pdf\Trip.Pdf.csproj"/>
+    <Compile Include="..\Trip.App\ViewModels\*.cs" Link="ViewModels\%(Filename)%(Extension)"/>
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <Compile Include="..\..\tests\Trip.WinUI.Checks\NativeUiChecks.cs" Link="Checks\NativeUiChecks.cs"/>
+  </ItemGroup>
+  <Target Name="PublishNativeXamlResources" AfterTargets="Publish">
+    <ItemGroup>
+      <NativeXamlArtifact Include="$(TargetDir)**\*.xbf;$(TargetDir)$(AssemblyName).pri" />
+    </ItemGroup>
+    <Copy SourceFiles="@(NativeXamlArtifact)" DestinationFolder="$(PublishDir)%(NativeXamlArtifact.RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

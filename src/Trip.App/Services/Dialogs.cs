@@ -1,0 +1,21 @@
+using System.Windows;
+using Microsoft.Win32;
+using Trip.App.ViewModels;
+using Trip.App.Views;
+
+namespace Trip.App.Services;
+
+public sealed class Dialogs
+{
+    public Window? Owner => Application.Current.MainWindow;
+    public bool Editing { get; private set; }
+    public void Show(FormViewModel form)
+    {
+        var window = new FormWindow { DataContext = form, Owner = Owner }; form.Saved += () => window.DialogResult = true; Editing = true; try { window.ShowDialog(); } finally { Editing = false; }
+    }
+    public Task<bool> Confirm(string title, string text) => Task.FromResult(MessageBox.Show(Owner!, text, title, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK);
+    public void Error(string text) => MessageBox.Show(Owner!, text, "旅行规划", MessageBoxButton.OK, MessageBoxImage.Error);
+    public Task<string?> OpenFile() { var d = new OpenFileDialog { Title = "打开旅行项目", Filter = "旅行项目 (*.trip)|*.trip", CheckFileExists = true }; return Task.FromResult(d.ShowDialog(Owner) == true ? d.FileName : null); }
+    public Task<string?> SaveFile(string name, string extension = "trip") { var d = new SaveFileDialog { Title = extension == "trip" ? "另存旅行项目" : "导出 PDF", FileName = name, DefaultExt = "." + extension, Filter = extension == "trip" ? "旅行项目 (*.trip)|*.trip" : "PDF 文档 (*.pdf)|*.pdf", AddExtension = true, OverwritePrompt = true }; return Task.FromResult(d.ShowDialog(Owner) == true ? d.FileName : null); }
+    public void Defer(Action action) => Application.Current.Dispatcher.BeginInvoke(action);
+}

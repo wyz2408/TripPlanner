@@ -1,0 +1,324 @@
+{
+  "format": "trip-planner",
+  "version": 4,
+  "project": {
+    "id": "7bb47106-9619-40c8-aacc-19f7f5d396b3",
+    "name": "杭州三日慢行",
+    "description": "西湖、运河与山间步道",
+    "notes": "",
+    "settings": {
+      "dayStart": 1,
+      "timeZone": "Asia/Shanghai",
+      "participants": [
+        {
+          "id": "31504b21-ea00-423d-8053-06893e7ece5f",
+          "name": "旅客甲"
+        },
+        {
+          "id": "494bcf30-d293-4594-b12c-a99744b347e7",
+          "name": "旅客乙"
+        }
+      ],
+      "stayPlaces": [
+        "湖滨小院"
+      ],
+      "features": {
+        "multiCurrency": false,
+        "multiTimezone": false,
+        "multiPeople": true,
+        "budget": true
+      },
+      "money": {
+        "currency": "CNY",
+        "customCurrencies": {},
+        "rates": {},
+        "budget": 2600
+      }
+    },
+    "days": [
+      {
+        "id": "022b53d5-1194-4e52-9280-3dc4f4b8aff3",
+        "date": "2026-11-06",
+        "city": "杭州",
+        "notes": "抵达后沿湖步行。",
+        "items": [
+          {
+            "id": "ac3ff20e-4cec-4dc9-8daf-cac28e9d1ab8",
+            "type": "transport",
+            "notes": "",
+            "legs": [
+              {
+                "mode": "地铁",
+                "service": "1号线",
+                "from": "杭州东站",
+                "to": "凤起路站",
+                "seat": "",
+                "timing": {
+                  "mode": "time"
+                },
+                "departure": {
+                  "dayId": "022b53d5-1194-4e52-9280-3dc4f4b8aff3",
+                  "time": "10:00",
+                  "zone": "Asia/Shanghai"
+                },
+                "arrival": {
+                  "dayId": "022b53d5-1194-4e52-9280-3dc4f4b8aff3",
+                  "time": "10:25",
+                  "zone": "Asia/Shanghai"
+                }
+              },
+              {
+                "mode": "步行",
+                "service": "",
+                "from": "凤起路站",
+                "to": "湖滨小院",
+                "seat": "",
+                "timing": {
+                  "mode": "duration",
+                  "minutes": 12
+                },
+                "departure": {
+                  "dayId": "022b53d5-1194-4e52-9280-3dc4f4b8aff3",
+                  "time": "",
+                  "zone": "Asia/Shanghai"
+                },
+                "arrival": {
+                  "dayId": "022b53d5-1194-4e52-9280-3dc4f4b8aff3",
+                  "time": "",
+                  "zone": "Asia/Shanghai"
+                }
+              }
+            ],
+            "booking": "unknown",
+            "reservation": "",
+            "cost": {
+              "amount": 7,
+              "currency": "CNY",
+              "basis": "person",
+              "count": 2
+            }
+          },
+          {
+            "id": "5b983706-87c2-4120-9110-54d103bc0d69",
+            "type": "stay",
+            "notes": "",
+            "schedule": {
+              "mode": "time",
+              "start": "11:00",
+              "end": "",
+              "endDayOffset": 0
+            },
+            "place": "湖滨小院",
+            "action": "入住",
+            "booking": "booked",
+            "reservation": "入住时出示证件",
+            "cost": {
+              "amount": 480,
+              "currency": "CNY",
+              "basis": "total"
+            }
+          },
+          {
+            "id": "8cccf6de-b788-4b1b-83ce-95a2e7c5973d",
+            "type": "activity",
+            "notes": "沿湖步行，根据天气调整路线。",
+            "schedule": {
+              "mode": "period",
+              "label": "下午"
+            },
+            "name": "西湖湖滨散步",
+            "location": "湖滨公园",
+            "booking": "unknown",
+            "reservation": "",
+            "cost": null
+          }
+        ]
+      },
+      {
+        "id": "98f4c633-5b3e-47e9-beb3-acc92a033706",
+        "date": "2026-11-07",
+        "city": "杭州",
+        "notes": "上午步道，下午游览运河。",
+        "items": [
+          {
+            "id": "94b0dd2e-eea5-49b8-96d2-8fd1e36e75aa",
+            "type": "meal",
+            "notes": "",
+            "schedule": {
+              "mode": "time",
+              "start": "08:30",
+              "end": "09:10",
+              "endDayOffset": 0
+            },
+            "name": "巷口早餐",
+            "location": "湖滨附近",
+            "booking": "unknown",
+            "reservation": "",
+            "cost": {
+              "amount": 32,
+              "currency": "CNY",
+              "basis": "person",
+              "count": 2
+            }
+          },
+          {
+            "id": "1d2c7dfc-f4a3-4bda-9d27-86a62d9a4d63",
+            "type": "activity",
+            "notes": "",
+            "schedule": {
+              "mode": "time",
+              "start": "10:00",
+              "end": "12:30",
+              "endDayOffset": 0
+            },
+            "name": "九溪步道",
+            "location": "九溪烟树",
+            "booking": "none",
+            "reservation": "",
+            "cost": null
+          },
+          {
+            "id": "94fc5889-f348-4348-b3d5-9cff079757bb",
+            "type": "transport",
+            "notes": "",
+            "legs": [
+              {
+                "mode": "公交",
+                "service": "示例线路",
+                "from": "九溪",
+                "to": "武林门",
+                "seat": "",
+                "timing": {
+                  "mode": "period",
+                  "label": "午后"
+                },
+                "departure": {
+                  "dayId": "98f4c633-5b3e-47e9-beb3-acc92a033706",
+                  "time": "",
+                  "zone": "Asia/Shanghai"
+                },
+                "arrival": {
+                  "dayId": "98f4c633-5b3e-47e9-beb3-acc92a033706",
+                  "time": "",
+                  "zone": "Asia/Shanghai"
+                }
+              }
+            ],
+            "booking": "unknown",
+            "reservation": "",
+            "cost": {
+              "amount": 4,
+              "currency": "CNY",
+              "basis": "person",
+              "count": 2
+            }
+          },
+          {
+            "id": "76f571e1-b304-4364-9064-3975a115378c",
+            "type": "activity",
+            "notes": "",
+            "schedule": {
+              "mode": "period",
+              "label": "下午"
+            },
+            "name": "京杭大运河博物馆",
+            "location": "桥西历史街区",
+            "booking": "pending",
+            "reservation": "出发前核对开放时间",
+            "cost": null
+          },
+          {
+            "id": "7382fb28-aa8e-4d0c-8f32-a0381e64ea01",
+            "type": "stay",
+            "notes": "",
+            "schedule": {
+              "mode": "time",
+              "start": "20:00",
+              "end": "",
+              "endDayOffset": 0
+            },
+            "place": "湖滨小院",
+            "action": "回酒店"
+          }
+        ]
+      },
+      {
+        "id": "7ae59744-c7dc-4cc4-aad4-5928790df7fb",
+        "date": "2026-11-08",
+        "city": "杭州",
+        "notes": "整理行李，返程。",
+        "items": [
+          {
+            "id": "6f4a8939-2319-46fe-92af-0192c762f945",
+            "type": "checklist",
+            "notes": "",
+            "schedule": {
+              "mode": "none"
+            },
+            "name": "返程准备",
+            "location": "湖滨小院",
+            "checks": [
+              {
+                "text": "整理充电器",
+                "done": false
+              },
+              {
+                "text": "确认车票",
+                "done": true
+              }
+            ],
+            "cost": null
+          },
+          {
+            "id": "1b74f2ee-6fdb-448f-ac17-762601b6aa86",
+            "type": "stay",
+            "notes": "",
+            "schedule": {
+              "mode": "time",
+              "start": "10:30",
+              "end": "",
+              "endDayOffset": 0
+            },
+            "place": "湖滨小院",
+            "action": "退房"
+          },
+          {
+            "id": "f4be4dec-bf05-4b13-975f-7e147d3b2a09",
+            "type": "transport",
+            "notes": "",
+            "legs": [
+              {
+                "mode": "铁路",
+                "service": "示例车次",
+                "from": "杭州东站",
+                "to": "上海虹桥站",
+                "seat": "二等座",
+                "timing": {
+                  "mode": "time"
+                },
+                "departure": {
+                  "dayId": "7ae59744-c7dc-4cc4-aad4-5928790df7fb",
+                  "time": "14:00",
+                  "zone": "Asia/Shanghai"
+                },
+                "arrival": {
+                  "dayId": "7ae59744-c7dc-4cc4-aad4-5928790df7fb",
+                  "time": "15:15",
+                  "zone": "Asia/Shanghai"
+                }
+              }
+            ],
+            "booking": "booked",
+            "reservation": "",
+            "cost": {
+              "amount": 73,
+              "currency": "CNY",
+              "basis": "person",
+              "count": 2
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

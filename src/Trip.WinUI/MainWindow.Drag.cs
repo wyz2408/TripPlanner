@@ -1,0 +1,355 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Trip.App.ViewModels;
+using Trip.WinUI.Views;
+using Windows.Foundation;
+
+namespace Trip.WinUI;
+
+public sealed partial class MainWindow
+{
+    string? dragId;
+    Point dragStart, dragPoint, dragAnchor;
+    Image? dragGhost;
+    Border? dragCard;
+    DragGrip? dragGrip;
+    ScrollViewer? dragScroll;
+    double dragScrollOffset;
+    double? wheelScrollTarget;
+    bool preparingDrag, finishingDrag;
+    Task? preparingTask;
+    int dragRevision;
+    int dragFrom, dragTarget;
+    double dragHeight, initialScrollOffset;
+    readonly Dictionary<string, (double Top, double Height)> dragBounds = [];
+    readonly Dictionary<string, double> previewOffsets = [];
+    // Pointer input is coalesced: moves only record a position and the per-frame loop does the work.
+    // A 1000 Hz mouse would otherwise re-run hit testing and reflow several times per displayed frame.
+    bool dragInputAttached, dragFramesHooked, pointerDirty, reorderDirty, autoScrolling;
+    TimeSpan? lastDragFrame;
+    double scrollVelocity;
+    const double EdgeZone = 56, MaxScrollSpeed = 900; // DIP and DIP per second
+    public bool IsDragging => dragId != null;
+#if DEBUG
+    internal async Task VerifyStableDragPreview()
+    {
+        Modules.UpdateLayout();
+        var original = ViewModel.Items.Select(x => x.Id).ToArray();
+        if (original.Length < 2) throw new InvalidOperationException("需要两个模块进行拖动验收");
+        dragId = original[0]; dragFrom = dragTarget = 0;
+        dragBounds.Clear(); previewOffsets.Clear();
+        dragScroll = Descendant<ScrollViewer>(Modules); initialScrollOffset = dragScrollOffset = dragScroll?.VerticalOffset ?? 0;
+        foreach (var row in ViewModel.Items)
+            if (Modules.ContainerFromItem(row) is FrameworkElement item)
+            {
+                Motion.Reset(item);
+                dragBounds[row.Id] = (item.TransformToVisual(Root).TransformPoint(new Point()).Y,item.ActualHeight+12);
+            }
+        dragHeight = dragBounds[original[0]].Height;
+        var second = dragBounds[original[1]];
+        dragPoint = new Point(600,second.Top+second.Height/2+12);
+        try
+        {
+            for (int repeat=0;repeat<18;repeat++)
+            {
+                PreviewReorder(); await Task.Delay(20);
+                if (dragTarget!=1 || !original.SequenceEqual(ViewModel.Items.Select(x=>x.Id))) throw new InvalidOperationException("让位过程中落点振荡或提前修改顺序");
+            }
+            dragCard = Card(Modules.ContainerFromItem(ViewModel.Items[0]) as FrameworkElement);
+            dragGhost = new Image { Width = dragCard!.ActualWidth, Height = dragCard.ActualHeight };
+            DragLayer.Children.Add(dragGhost); finishingDrag = true;
+            await CommitModuleDrop();
+            if (ViewModel.Items[1].Id != original[0]) throw new InvalidOperationException("放置未提交排序");
+            ClearDrag(); finishingDrag = false;
+            await ViewModel.Execute("undo"); await ViewModel.Flush();
+            if (!original.SequenceEqual(ViewModel.Items.Select(x=>x.Id))) throw new InvalidOperationException("拖动无法撤销");
+        }
+        finally { ClearDrag(); finishingDrag = false; }
+    }
+#endif
+
+    void InitializeDragging()
+    {
+        // Reordering a focused grip must not scroll its newly positioned container into view.
+        Modules.BringIntoViewRequested += (_, e) => { if (IsDragging) e.Handled = true; };
+        Modules.ContainerContentChanging += (_, e) =>
+        {
+            if (!IsDragging || e.InRecycleQueue || e.Item is not ItemRow row) return;
+            // Scrolling recycles containers. A newly visible card must not
+            // inherit another card's drag offset or hidden-source opacity.
+            Motion.Reset(e.ItemContainer);
+            e.ItemContainer.Opacity = row.Id == dragId ? 0 : 1;
+            previewOffsets.Remove(row.Id);
+        };
+        Root.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnDragWheel), true);
+    }
+    // Window-wide pointer handlers exist only while a drag is in progress, so ordinary mouse
+    // movement anywhere in the window never crosses into managed code.
+    void AttachDragInput()
+    {
+        if (dragInputAttached) return;
+        dragInputAttached = true;
+        Root.PointerMoved += OnDragPointerMoved;
+        Root.PointerReleased += OnDragPointerReleased;
+        Root.PointerCanceled += OnDragPointerCanceled;
+        Root.PointerCaptureLost += OnDragCaptureLost;
+    }
+    void DetachDragInput()
+    {
+        if (!dragInputAttached) return;
+        dragInputAttached = false;
+        Root.PointerMoved -= OnDragPointerMoved;
+        Root.PointerReleased -= OnDragPointerReleased;
+        Root.PointerCanceled -= OnDragPointerCanceled;
+        Root.PointerCaptureLost -= OnDragCaptureLost;
+    }
+    void OnDragPointerCanceled(object sender, PointerRoutedEventArgs e) => CancelModuleDrag();
+    void OnDragCaptureLost(object sender, PointerRoutedEventArgs e) { if (!finishingDrag) CancelModuleDrag(); }
+    void HookDragFrames()
+    {
+        if (dragFramesHooked) return;
+        dragFramesHooked = true; lastDragFrame = null; scrollVelocity = 0;
+        CompositionTarget.Rendering += OnDragFrame;
+    }
+    void UnhookDragFrames()
+    {
+        if (!dragFramesHooked) return;
+        dragFramesHooked = false; autoScrolling = false;
+        CompositionTarget.Rendering -= OnDragFrame;
+    }
+    static T? Descendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+            var nested = Descendant<T>(child); if (nested != null) return nested;
+        }
+        return null;
+    }
+    static Border? Card(FrameworkElement? container)
+    {
+        if (container == null) return null;
+        var grid = Descendant<Grid>(container);
+        return grid?.Children.OfType<Border>().FirstOrDefault(x => Grid.GetColumn(x) == 1);
+    }
+    void OnGripPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (IsDragging || sender is not FrameworkElement { DataContext: ItemRow row } grip) return;
+        if (!e.GetCurrentPoint(Root).Properties.IsLeftButtonPressed) return;
+        dragId = row.Id;
+        dragStart = dragPoint = e.GetCurrentPoint(Root).Position;
+        dragCard = Card(Modules.ContainerFromItem(row) as FrameworkElement);
+        if (dragCard == null || !Root.CapturePointer(e.Pointer)) { dragId = null; return; }
+        dragGrip = grip as DragGrip;
+        AttachDragInput();
+        var origin = dragCard.TransformToVisual(Root).TransformPoint(new Point());
+        dragAnchor = new Point(dragStart.X - origin.X, dragStart.Y - origin.Y);
+        ViewModel.SelectedItem = row.Id; e.Handled = true;
+    }
+    async Task PrepareDrag()
+    {
+        if (dragCard == null || preparingDrag) return;
+        preparingDrag = true; int revision = dragRevision;
+        try
+        {
+            var bitmap = new RenderTargetBitmap(); await bitmap.RenderAsync(dragCard);
+            if (!IsDragging || revision != dragRevision) return;
+            dragGhost = new Image { Source = bitmap, Width = dragCard.ActualWidth, Height = dragCard.ActualHeight, Opacity = 1 };
+            DragLayer.Children.Add(dragGhost); MoveGhost();
+            dragScroll = Descendant<ScrollViewer>(Modules);
+            if (dragScroll != null) { dragScrollOffset = dragScroll.VerticalOffset; dragScroll.ViewChanged += KeepDragViewport; }
+            dragFrom = dragTarget = ViewModel.Items.ToList().FindIndex(x => x.Id == dragId);
+            initialScrollOffset = dragScroll?.VerticalOffset ?? 0;
+            dragBounds.Clear(); previewOffsets.Clear();
+            foreach (var row in ViewModel.Items)
+                if (Modules.ContainerFromItem(row) is FrameworkElement item)
+                {
+                    Motion.Reset(item);
+                    dragBounds[row.Id] = (item.TransformToVisual(Root).TransformPoint(new Point()).Y, item.ActualHeight + 12);
+                }
+            dragHeight = dragBounds.GetValueOrDefault(dragId!).Height;
+            HookDragFrames(); FadeSource();
+        }
+        catch (Exception error) { Report("拖动未能开始：" + error.Message); CancelModuleDrag(); }
+        finally { preparingDrag = false; }
+    }
+    // Speed rises smoothly with how far the pointer is inside the edge band (or past the edge).
+    double TargetScrollSpeed()
+    {
+        var top = Modules.TransformToVisual(Root).TransformPoint(new Point()).Y;
+        double relative = dragPoint.Y - top, height = Modules.ActualHeight;
+        double depth = relative < EdgeZone ? (EdgeZone - relative) / EdgeZone : relative > height - EdgeZone ? (relative - height + EdgeZone) / EdgeZone : 0;
+        if (depth <= 0) return 0;
+        double eased = Math.Pow(Math.Min(depth, 1.5) / 1.5, 1.6);
+        return (relative < EdgeZone ? -1 : 1) * MaxScrollSpeed * eased;
+    }
+    void OnDragFrame(object? sender, object e)
+    {
+        if (!IsDragging || dragGhost == null || finishingDrag) return;
+        var now = ((RenderingEventArgs)e).RenderingTime;
+        double dt = lastDragFrame is TimeSpan last ? Math.Clamp((now - last).TotalSeconds, 0, .05) : 0;
+        lastDragFrame = now;
+        if (pointerDirty) MoveGhost();
+        autoScrolling = false;
+        if (dragScroll != null && wheelScrollTarget == null)
+        {
+            // Ease velocity toward the target so starting and stopping never jerk.
+            double target = TargetScrollSpeed();
+            scrollVelocity += (target - scrollVelocity) * Math.Min(1, dt * 14);
+            if (Math.Abs(target) < .5 && Math.Abs(scrollVelocity) < 8) scrollVelocity = 0;
+            if (scrollVelocity != 0 && dt > 0)
+            {
+                double next = Math.Clamp(dragScrollOffset + scrollVelocity * dt, 0, dragScroll.ScrollableHeight);
+                if (next != dragScrollOffset) { dragScrollOffset = next; autoScrolling = true; dragScroll.ChangeView(null, next, null, true); reorderDirty = true; }
+                else scrollVelocity = 0;
+            }
+        }
+        if (pointerDirty || reorderDirty) PreviewReorder();
+        pointerDirty = reorderDirty = false;
+    }
+    void OnDragPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!IsDragging || finishingDrag) return;
+        dragPoint = e.GetCurrentPoint(Root).Position;
+        if (dragGhost == null)
+        {
+            if (!preparingDrag && Math.Abs(dragPoint.Y - dragStart.Y) + Math.Abs(dragPoint.X - dragStart.X) >= 7) preparingTask = PrepareDrag();
+            return;
+        }
+        pointerDirty = true; e.Handled = true;
+    }
+    void MoveGhost() { if (dragGhost != null) { Canvas.SetLeft(dragGhost, dragPoint.X - dragAnchor.X); Canvas.SetTop(dragGhost, dragPoint.Y - dragAnchor.Y); } }
+    void KeepDragViewport(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (!IsDragging || dragScroll == null || finishingDrag) return;
+        // Auto-scroll keeps its own fractional offset; adopting the rounded reported offset
+        // would stall slow scrolling. Wheel scrolling and settling report the real position.
+        if (!autoScrolling || wheelScrollTarget != null) dragScrollOffset = dragScroll.VerticalOffset;
+        if (!e.IsIntermediate || wheelScrollTarget is double target && Math.Abs(target - dragScroll.VerticalOffset) < .5) wheelScrollTarget = null;
+        reorderDirty = true;
+    }
+    void OnDragWheel(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Handled || dragGhost == null || dragScroll == null || finishingDrag) return;
+        var properties = e.GetCurrentPoint(Root).Properties;
+        if (properties.IsHorizontalMouseWheel) return;
+        wheelScrollTarget = Math.Clamp((wheelScrollTarget ?? dragScroll.VerticalOffset) - properties.MouseWheelDelta * .6, 0, dragScroll.ScrollableHeight);
+        scrollVelocity = 0;
+        dragScroll.ChangeView(null, wheelScrollTarget, null, !Motion.Enabled);
+        e.Handled = true;
+    }
+    Dictionary<string, double> CaptureModulePositions()
+    {
+        var positions = new Dictionary<string, double>();
+        foreach (var row in ViewModel.Items)
+            if (Modules.ContainerFromItem(row) is FrameworkElement item) positions[row.Id] = item.TransformToVisual(Root).TransformPoint(new Point()).Y;
+        return positions;
+    }
+    void AnimateModulePositions(Dictionary<string, double> positions)
+    {
+        Modules.UpdateLayout();
+        foreach (var row in ViewModel.Items)
+            if (row.Id != dragId && positions.TryGetValue(row.Id, out var before) && Modules.ContainerFromItem(row) is FrameworkElement item)
+                Motion.Reposition(item, before - item.TransformToVisual(Root).TransformPoint(new Point()).Y);
+    }
+    void PreviewReorder()
+    {
+        if (dragId == null) return;
+        double scrollDelta = (dragScroll?.VerticalOffset ?? 0) - initialScrollOffset;
+        int target = dragFrom;
+        // Hit-test stable layout slots, never positions modified by an in-flight animation.
+        for (int i = 0; i < ViewModel.Items.Count; i++)
+        {
+            var row = ViewModel.Items[i];
+            if (!dragBounds.TryGetValue(row.Id, out var bounds))
+            {
+                if (Modules.ContainerFromItem(row) is not FrameworkElement realized) continue;
+                bounds = (realized.TransformToVisual(Root).TransformPoint(new Point()).Y + scrollDelta, realized.ActualHeight + 12);
+                dragBounds[row.Id] = bounds;
+            }
+            double midpoint = bounds.Top - scrollDelta + bounds.Height / 2;
+            if (i > dragFrom && dragPoint.Y > midpoint + 6) target = i;
+            if (i < dragFrom && dragPoint.Y < midpoint - 6) { target = i; break; }
+        }
+        dragTarget = target;
+        for (int i = 0; i < ViewModel.Items.Count; i++)
+        {
+            var row = ViewModel.Items[i];
+            if (i == dragFrom || Modules.ContainerFromItem(row) is not FrameworkElement item) continue;
+            double offset = i > dragFrom && i <= target ? -dragHeight : i < dragFrom && i >= target ? dragHeight : 0;
+            if (previewOffsets.GetValueOrDefault(row.Id) == offset) continue;
+            previewOffsets[row.Id] = offset; Motion.Offset(item, offset);
+        }
+    }
+    void FadeSource()
+    {
+        for (int i = 0; i < ViewModel.Items.Count; i++) if (Modules.ContainerFromIndex(i) is FrameworkElement item) item.Opacity = ViewModel.Items[i].Id == dragId ? 0 : 1;
+    }
+    async void OnDragPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!IsDragging || finishingDrag) return;
+        if (dragGhost == null && preparingTask == null) { CancelModuleDrag(); return; }
+        var point = e.GetCurrentPoint(Modules).Position;
+        if (point.X < 0 || point.X > Modules.ActualWidth || point.Y < 0 || point.Y > Modules.ActualHeight) { CancelModuleDrag(); return; }
+        finishingDrag = true; UnhookDragFrames();
+        if (dragScroll != null)
+        {
+            wheelScrollTarget = null;
+            dragScrollOffset = dragScroll.VerticalOffset;
+            dragScroll.ChangeView(null, dragScrollOffset, null, true);
+        }
+        dragPoint = e.GetCurrentPoint(Root).Position;
+        try
+        {
+            if (preparingTask != null) await preparingTask;
+            UnhookDragFrames();
+            if (dragGhost == null || dragId == null) return;
+            MoveGhost(); PreviewReorder();
+            await CommitModuleDrop();
+        }
+        catch (Exception error) { Report("拖动未能完成：" + error.Message); }
+        finally { ClearDrag(); finishingDrag = false; }
+        e.Handled = true;
+    }
+    async Task CommitModuleDrop()
+    {
+        Modules.UpdateLayout();
+        var id = dragId!;
+        var targetRow = ViewModel.Items[dragTarget];
+        var target = Card(Modules.ContainerFromItem(targetRow) as FrameworkElement);
+        if (target != null && dragBounds.TryGetValue(targetRow.Id, out var slot))
+        {
+            var origin = dragCard!.TransformToVisual(Root).TransformPoint(new Point());
+            double y = slot.Top - ((dragScroll?.VerticalOffset ?? 0) - initialScrollOffset);
+            if (dragTarget > dragFrom) y += slot.Height - dragHeight;
+            await Motion.Settle(dragGhost!, origin.X - Canvas.GetLeft(dragGhost), y - Canvas.GetTop(dragGhost));
+        }
+        string? before = dragTarget > dragFrom
+            ? (dragTarget + 1 < ViewModel.Items.Count ? ViewModel.Items[dragTarget + 1].Id : null)
+            : ViewModel.Items[dragTarget].Id;
+        foreach (var row in ViewModel.Items)
+            if (Modules.ContainerFromItem(row) is UIElement item) Motion.Reset(item);
+        if (dragTarget != dragFrom) ViewModel.Reorder(id, before);
+        Modules.UpdateLayout();
+        dragScroll?.ChangeView(null, dragScrollOffset, null, true);
+    }
+    public void CancelModuleDrag()
+    {
+        if (!IsDragging || finishingDrag) return;
+        ClearDrag();
+    }
+    void ClearDrag()
+    {
+        dragId = null; dragRevision++; wheelScrollTarget = null; pointerDirty = reorderDirty = false;
+        UnhookDragFrames(); DetachDragInput();
+        if (dragScroll != null) { dragScroll.ViewChanged -= KeepDragViewport; dragScroll.ChangeView(null, dragScrollOffset, null, true); dragScroll = null; }
+        DragLayer.Children.Clear(); dragGhost = null; preparingTask = null; dragCard = null;
+        dragGrip?.ResetState(); dragGrip = null;
+        for (int i = 0; i < ViewModel.Items.Count; i++) if (Modules.ContainerFromIndex(i) is FrameworkElement item) { Motion.Reset(item); item.Opacity = 1; }
+        Root.ReleasePointerCaptures();
+    }
+}

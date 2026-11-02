@@ -1,0 +1,4 @@
+旅行规划 Windows 1.0.0 现有版源码
+技术：Electron + JavaScript + HTML/CSS + Node.js；不是 C#/WinUI 原生版。
+Windows 工程见 TripPlanner/。在项目目录运行 npm ci、npm start；npm run dist:win 构建安装程序。
+交接文档和 .trip 示例另见 Windows原生版重写交接包.zip。

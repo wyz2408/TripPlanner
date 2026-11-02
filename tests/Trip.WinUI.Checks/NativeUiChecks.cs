@@ -1,0 +1,700 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
+using Trip.App.Services;
+using Trip.App.ViewModels;
+using Trip.Core;
+using Trip.Pdf;
+using Trip.Storage;
+using Trip.WinUI.Views;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
+
+namespace Trip.WinUI.Checks;
+
+// Runs inside the actual WinUI UI thread against an explicitly supplied test workspace.
+// This mode is compiled only in Debug; it never loads the normal user's workspace.
+public static class NativeUiChecks
+{
+    public static async Task RunPdfHover(string output)
+    {
+        var results = new List<string>();
+        try
+        {
+            var root = App.Main.RootElement; var vm = App.Main.ViewModel;
+            vm.View = "budget"; await Task.Delay(300);
+            var targets = All<FrameworkElement>(root).Where(e => InstantTip.GetFollowPointer(e) && !string.IsNullOrWhiteSpace(InstantTip.GetText(e))).ToArray();
+            if (targets.Length < 6) throw new Exception("缺少跟随鼠标的分类及明细区域");
+            foreach (var target in targets.Take(10))
+            {
+                InstantTip.ShowAt(target, new(360, 260));
+                var before = InstantTip.Bounds(target);
+                if (!InstantTip.IsOpen(target) || Math.Abs(before.X - 374) > 1 || Math.Abs(before.Y - 278) > 1) throw new Exception("提示没有紧邻指针");
+                InstantTip.ShowAt(target, new(420, 280));
+                var after = InstantTip.Bounds(target);
+                if (Math.Abs(after.X - before.X - 60) > 1 || Math.Abs(after.Y - before.Y - 20) > 1) throw new Exception("提示没有跟随位置更新");
+                InstantTip.ShowAt(target, new(root.XamlRoot.Size.Width - 3, root.XamlRoot.Size.Height - 3));
+                var edge = InstantTip.Bounds(target);
+                if (edge.Right > root.XamlRoot.Size.Width - 7 || edge.Bottom > root.XamlRoot.Size.Height - 7) throw new Exception("提示越出窗口");
+                InstantTip.Hide(target);
+                if (InstantTip.IsOpen(target)) throw new Exception("提示关闭失败");
+            }
+            var daily = All<BudgetChart>(root).First(c => c.Mode != "Categories");
+            foreach (var target in daily.Children.OfType<FrameworkElement>().Where(e => !string.IsNullOrWhiteSpace(InstantTip.GetText(e))))
+                if (InstantTip.GetFollowPointer(target) || ToolTipService.GetToolTip(target) is not ToolTip) throw new Exception("柱状图方案被改变");
+            results.Add("PASS 指针旁提示、跟随位置、边界避让、关闭；柱状图保留原方案");
+            var page = new PdfPage(vm.Project!.Copy(), vm.Day!.S("id"), App.Main.CloseUtility);
+            App.Main.OpenUtility(page);
+            for (int i = 0; i < 100 && !page.IsReady; i++) await Task.Delay(100);
+            if (!page.IsReady || page.PreviewPageCount == 0) throw new Exception("PDF连续预览生成失败");
+            results.Add("PASS PDF连续预览生成 " + page.PreviewPageCount + " 页");
+            App.Main.CloseUtility(); vm.View = "budget";
+        }
+        catch (Exception e) { results.Add("FAIL " + e); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "pdf-hover-results.txt"), results);
+    }
+    public static async Task RunPolish(string output)
+    {
+        var results = new List<string>();
+        try
+        {
+            var root = App.Main.RootElement; var vm = App.Main.ViewModel;
+            await Task.Delay(200);
+            string saved = vm.SaveStatusText;
+            foreach (string state in new[] { "未保存 · 正在准备保存", "正在保存…", "已保存" })
+            { vm.Status = state; if (vm.SaveStatusText != saved) throw new Exception("保存指示闪变"); }
+            vm.Status = "保存失败 · 修改尚未保存";
+            if (!vm.SaveStatusText.Contains("保存失败")) throw new Exception("保存错误被隐藏");
+            await vm.Flush();
+            if (vm.Status != "已保存" || vm.SaveStatusText != saved) throw new Exception("保存成功未恢复状态");
+            results.Add("PASS 保存指示稳定，失败仍可见，成功后恢复");
+            if (!All<Button>(root).Any(b => b.Tag as string == "day-delete" && b.Content as string == "删除行程日")) throw new Exception("删除行程日文案错误");
+            var buttons = All<Button>((ScrollViewer)root.FindName("DayScroll")).ToArray();
+            var template = buttons[0].Template;
+            var ordinary = (Button)root.FindName("TutorialNewProject");
+            if (!ReferenceEquals(template, ordinary.Template)) throw new Exception("日期按钮未使用标准原生模板");
+            for (int i = 0; i < 30; i++)
+            {
+                var button = buttons[i % buttons.Length];
+                VisualStateManager.GoToState(button, "PointerOver", true);
+                if (CommonState(button) != "PointerOver") throw new Exception("原生悬浮未立即生效");
+                VisualStateManager.GoToState(button, "Normal", true);
+            }
+            results.Add("PASS 原生按钮模板、连续状态切换及删除文案");
+            vm.View = "budget"; await Task.Delay(250);
+            var chart = All<BudgetChart>(root).First(c => c.Mode == "Categories");
+            var legend = chart.Children.OfType<Microsoft.UI.Xaml.Shapes.Rectangle>().Where(e => !string.IsNullOrWhiteSpace(InstantTip.GetText(e))).ToArray();
+            if (legend.Length != vm.Categories.Count || legend.Any(e => e.Height < 32 || e.Width < 100)) throw new Exception("分类金额悬浮区域过小");
+            foreach (var hit in legend)
+            {
+                InstantTip.ShowAt(hit, new Windows.Foundation.Point());
+                if (!InstantTip.IsOpen(hit)) throw new Exception("扩大后的金额区域未显示提示");
+                InstantTip.Hide(hit);
+            }
+            var rowHits = All<Grid>(root).Where(e => !string.IsNullOrWhiteSpace(InstantTip.GetText(e))).ToArray();
+            if (rowHits.Length < vm.DailyCosts.Count || rowHits.Any(e => e.Background == null)) throw new Exception("预算明细缺少整行命中背景");
+            results.Add("PASS 分类图例32像素行区域及预算整行悬浮");
+            vm.View = "itinerary";
+        }
+        catch (Exception error) { results.Add("FAIL " + error); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "polish-results.txt"), results);
+    }
+    static string? CommonState(Button button) => All<FrameworkElement>(button)
+        .SelectMany(VisualStateManager.GetVisualStateGroups).FirstOrDefault(g => g.Name == "CommonStates")?.CurrentState?.Name;
+
+    public static async Task RunHoverRegression(string output)
+    {
+        var results = new List<string>();
+        try
+        {
+            // Run the changed tutorial lifecycle before testing normal hover again.
+            await RunTutorial(output);
+            if (File.ReadAllText(Path.Combine(output, "tutorial-results.txt")).Contains("FAIL")) throw new Exception("教程回归失败");
+            var root = App.Main.RootElement; var vm = App.Main.ViewModel;
+            vm.View = "budget"; await Task.Delay(300);
+            int children = root.Children.Count;
+            var targets = All<FrameworkElement>(root).Where(e => !string.IsNullOrWhiteSpace(InstantTip.GetText(e))).ToArray();
+            for (int i = 0; i < Math.Min(targets.Length, 12); i++)
+            {
+                var target = targets[i];
+                bool follows = InstantTip.GetFollowPointer(target);
+                var tip = ToolTipService.GetToolTip(target) as ToolTip;
+                if (!follows && tip == null) throw new Exception("柱状图未使用原生提示控件");
+                InstantTip.ShowAt(target, new Windows.Foundation.Point(500, 300));
+                if (!InstantTip.IsOpen(target) || tip?.IsHitTestVisible == true) throw new Exception("提示未即时打开或会遮挡鼠标");
+                await Task.Delay(120);
+                if (!InstantTip.IsOpen(target) || !VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Any(p => follows ? p.IsHitTestVisible == false : Find<ToolTip>(p.Child) == tip)) throw new Exception("提示未渲染或意外关闭");
+                InstantTip.Hide(target); await Task.Delay(80);
+                if (InstantTip.IsOpen(target)) throw new Exception("提示未关闭");
+            }
+            if (root.Children.Count != children) throw new Exception("悬浮修改了窗口布局层");
+            results.Add("PASS 教程完成后原生预算提示连续显示、停留、关闭，无窗口浮层新增");
+            vm.View = "itinerary"; await Task.Delay(250);
+            var day = All<Button>((ScrollViewer)root.FindName("DayScroll")).First();
+            var days = vm.Days.ToArray();
+            for (int i = 0; i < 10; i++)
+            {
+                VisualStateManager.GoToState(day, "PointerOver", true); await Task.Delay(100);
+                if (CommonState(day) != "PointerOver") throw new Exception("日期悬浮状态回退");
+                VisualStateManager.GoToState(day, "Normal", true);
+            }
+            if (!days.SequenceEqual(vm.Days)) throw new Exception("悬浮重建日期数据");
+            results.Add("PASS 教程完成后日期悬浮保持，未重建日期");
+        }
+        catch (Exception error) { results.Add("FAIL " + error); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "hover-results.txt"), results);
+    }
+    // Observe real routed pointer events, not simulated visual-state transitions.
+    // This is opt-in and compiled only into the isolated Debug test host.
+    public static void StartHoverProbe(string output)
+    {
+        var root = App.Main.RootElement;
+        var lines = new List<string>();
+        int layouts = 0, ticks = 0;
+        long previous = Environment.TickCount64, worst = 0;
+        string Describe(object source) => source is FrameworkElement e ? $"{e.GetType().Name}:{e.Name}:{(e is Button b ? b.Tag ?? b.Content : e.DataContext?.GetType().Name)}" : source.GetType().Name;
+        root.LayoutUpdated += (_, _) => layouts++;
+        root.AddHandler(UIElement.PointerEnteredEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => lines.Add($"{Environment.TickCount64} ENTER {Describe(e.OriginalSource)}")), true);
+        root.AddHandler(UIElement.PointerExitedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => lines.Add($"{Environment.TickCount64} EXIT {Describe(e.OriginalSource)}")), true);
+        var timer = root.DispatcherQueue.CreateTimer(); timer.Interval = TimeSpan.FromMilliseconds(16);
+        timer.Tick += (_, _) =>
+        {
+            long now = Environment.TickCount64; worst = Math.Max(worst, now - previous); previous = now;
+            if (++ticks < 120) return;
+            lines.Add($"HEARTBEAT maxGap={worst}ms layouts={layouts} popups={VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Count}");
+            File.AppendAllLines(Path.Combine(output, "hover-events.txt"), lines);
+            lines.Clear(); layouts = ticks = 0; worst = 0;
+        };
+        timer.Start(); App.Main.Closed += (_, _) => timer.Stop();
+    }
+    public static async Task RunInteractions(string output)
+    {
+        var results = new List<string>();
+        try
+        {
+            var root = App.Main.RootElement; var vm = App.Main.ViewModel;
+            await Task.Delay(200);
+            var fixture = Planner.Duplicate(vm.Project!);
+            var fixtureDay = fixture.A("days")[0]!.AsObject();
+            var checklist = Planner.Item("checklist", fixture, fixtureDay.S("id")); checklist["name"] = "出行准备";
+            checklist["checks"] = new System.Text.Json.Nodes.JsonArray(J.Obj(new { text = "证件", done = false }), J.Obj(new { text = "充电器", done = false }));
+            fixtureDay.A("items").Add(checklist);
+            string fixturePath = Path.Combine(output, "checklist-" + Guid.NewGuid().ToString("N") + ".trip");
+            await File.WriteAllTextAsync(fixturePath, Contract.Write(fixture)); await vm.OpenPath(fixturePath); await Task.Delay(100);
+            var checklistRow = vm.Items.First(r => r.Id == checklist.S("id"));
+            var unchanged = checklistRow.Checks[1]; var daysBefore = vm.Days.ToArray(); var projectsBefore = vm.Projects.ToArray();
+            int changes = 0; checklistRow.Checks.CollectionChanged += (_, _) => changes++;
+            checklistRow.Checks[0].Done = true;
+            if (changes != 0 || !ReferenceEquals(unchanged, checklistRow.Checks[1]) || unchanged.Done || !vm.Days.SequenceEqual(daysBefore) || !vm.Projects.SequenceEqual(projectsBefore)) throw new Exception("清单勾选重建了无关控件");
+            await vm.Flush();
+            var stored = Contract.Read(await File.ReadAllTextAsync(fixturePath)).Entries().First(e => e.Item.S("id") == checklist.S("id")).Item;
+            if (!stored.A("checks")[0]!.B("done") || stored.A("checks")[1]!.B("done")) throw new Exception("清单状态保存错误");
+            results.Add("PASS 单项勾选保留其他项、侧栏及日期实例并持久化");
+            using (var editor = new FormEditor(Forms.Item(vm.Project!, stored.Copy(), fixtureDay.S("id"), (_, _) => Task.CompletedTask)))
+            {
+                var formDialog = new PlannerDialog { Title = "事项清单", Content = editor, CloseButtonText = "取消", XamlRoot = root.XamlRoot };
+                formDialog.Resources["ContentDialogMaxWidth"] = 760d;
+                var shown = formDialog.ShowAsync(); await Task.Delay(150);
+                try
+                {
+                    var remove = All<Button>(editor).Where(b => b.Content as string == "删除事项").ToArray();
+                    if (remove.Length != 2 || All<TextBlock>(editor).Count(t => t.Text == "清单事项") != 1) throw new Exception("清单标题或行数量错误");
+                    foreach (var button in remove)
+                        if (VisualTreeHelper.GetParent(button) is not Grid line || !All<TextBox>(line).Any() || !All<CheckBox>(line).Any()) throw new Exception("清单删除按钮未与输入框同排");
+                    await Capture(formDialog, output, "compact-checklist-form");
+                }
+                finally { formDialog.Hide(); await shown; }
+            }
+            results.Add("PASS 紧凑清单单行编辑、勾选及删除布局");
+            var confirmation = new Dialogs().Confirm("删除项目", "测试删除确认；不会执行删除。");
+            await Task.Delay(200);
+            var dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Select(p => Find<PlannerDialog>(p.Child)).First(d => d != null)!;
+            var yes = (Button)dialog.Part("PrimaryButton")!; var no = (Button)dialog.Part("CloseButton")!;
+            if (Grid.GetColumn(yes) <= Grid.GetColumn(no) || dialog.DefaultButton != ContentDialogButton.Primary) throw new Exception("确认顺序或默认强调色不正确");
+            await Capture(dialog, output, "delete-confirm");
+            ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(no).GetPattern(PatternInterface.Invoke)).Invoke();
+            if (await confirmation) throw new Exception("取消被识别为确认");
+            results.Add("PASS 删除确认位于右侧、默认强调及取消结果");
+            var strip = (ScrollViewer)root.FindName("DayScroll");
+            var day = All<Button>(strip).First();
+            for (int i = 0; i < 8; i++)
+            {
+                VisualStateManager.GoToState(day, "PointerOver", false); await Task.Delay(35);
+                if (CommonState(day) != "PointerOver") throw new Exception("Day悬浮状态未保持");
+                VisualStateManager.GoToState(day, "Normal", false);
+            }
+            results.Add("PASS Day反复悬浮状态保持");
+            var projectButtons = All<Button>((FrameworkElement)root.FindName("PaneContent")).Where(b => b.DataContext is ProjectLink).ToArray();
+            foreach (var projectButton in projectButtons)
+            {
+                var selectedBackground = projectButton.Background;
+                VisualStateManager.GoToState(projectButton, "PointerOver", false);
+                if (CommonState(projectButton) != "PointerOver") throw new Exception("侧栏项目悬浮未保持");
+                VisualStateManager.GoToState(projectButton, "Normal", false);
+                if (!ReferenceEquals(selectedBackground, projectButton.Background)) throw new Exception("侧栏悬浮覆盖了选中状态");
+            }
+            results.Add("PASS 侧栏项目悬浮与选中状态独立");
+            vm.View = "budget"; await Task.Delay(150);
+            var target = All<FrameworkElement>(root).First(e => !string.IsNullOrWhiteSpace(InstantTip.GetText(e)));
+            InstantTip.ShowAt(target, new Windows.Foundation.Point(500, 300));
+            int children = root.Children.Count;
+            var hoverTargets = All<FrameworkElement>(root).Where(e => !string.IsNullOrWhiteSpace(InstantTip.GetText(e))).ToArray();
+            var hoverTimer = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < 100; i++) { var nextTarget = hoverTargets[i % hoverTargets.Length]; InstantTip.ShowAt(nextTarget, new Windows.Foundation.Point(500 + i, 300)); InstantTip.Hide(nextTarget); }
+            hoverTimer.Stop();
+            if (root.Children.Count != children) throw new Exception("费用悬浮反复创建界面元素");
+            InstantTip.ShowAt(target, new Windows.Foundation.Point(500, 300));
+            await Capture(root, output, "budget-instant-hover"); InstantTip.Hide(target); vm.View = "itinerary";
+            results.Add("PASS 预算提示即时显示及复用稳定");
+            results.Add("PASS 100次跨目标悬浮更新耗时 " + hoverTimer.ElapsedMilliseconds + " ms（界面内调用）");
+        }
+        catch (Exception e) { results.Add("FAIL " + e); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "interaction-results.txt"), results);
+        await RunTutorial(output);
+    }
+    public static async Task RunTutorial(string output)
+    {
+        var results = new List<string>();
+        try
+        {
+            var root = App.Main.RootElement; var vm = App.Main.ViewModel;
+            for (int i = 0; root.XamlRoot == null && i < 30; i++) await Task.Delay(50);
+            void Invoke(Button button)
+            {
+                var peer = FrameworkElementAutomationPeer.CreatePeerForElement(button) ?? throw new Exception("按钮缺少自动化支持");
+                ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
+            }
+            App.Main.ShowSettings(); await Task.Delay(100);
+            var host = (ContentControl)root.FindName("UtilityHost");
+            var settings = host.Content as SettingsPage ?? throw new Exception("设置页面未显示");
+            Invoke(All<Button>(settings).First(b => b.Content as string == "重新开始教程"));
+            await Task.Delay(300);
+            var welcome = All<TutorialWelcome>(root).FirstOrDefault() ?? throw new Exception("教程欢迎界面未显示");
+            if (welcome.Background is not AcrylicBrush) throw new Exception("欢迎背景未使用模糊材质");
+            await Capture(root, output, "tutorial-welcome");
+            Invoke(All<Button>(welcome).First(b => b.Content as string == "开始教程"));
+            await Task.Delay(350);
+            var guide = All<TutorialGuide>(root).FirstOrDefault() ?? throw new Exception("设置未打开操作引导");
+            if (!All<TutorialSpotlight>(root).Any()) throw new Exception("缺少目标聚光遮罩");
+            if (guide.Step != 0) throw new Exception("教程未从创建项目开始");
+            void ClickTarget(string name)
+            {
+                var button = (Button)root.FindName(name);
+                var center = button.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(button.ActualWidth / 2, button.ActualHeight / 2));
+                if (!VisualTreeHelper.FindElementsInHostCoordinates(center, root, false).Contains(button)) throw new Exception("教程遮挡目标按钮：" + name);
+                var card = guide.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+                if (card.X < 0 || card.Y < 0 || card.X + guide.ActualWidth > root.ActualWidth + 1 || card.Y + guide.ActualHeight > root.ActualHeight + 1) throw new Exception("引导提示超出窗口");
+                Invoke(button);
+            }
+            var shadePoint = new Windows.Foundation.Point(root.ActualWidth - 30, 60);
+            var shadeHits = VisualTreeHelper.FindElementsInHostCoordinates(shadePoint, root, false);
+            if (!shadeHits.OfType<Microsoft.UI.Xaml.Shapes.Path>().Any()) throw new Exception("遮罩未拦截阴影区域鼠标");
+            await Capture(root, output, "tutorial-guide");
+            async Task<PlannerDialog> WaitDialog()
+            {
+                for (int i = 0; i < 40; i++)
+                {
+                    var dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Select(p => Find<PlannerDialog>(p.Child)).FirstOrDefault(d => d != null);
+                    if (dialog != null) return dialog;
+                    await Task.Delay(50);
+                }
+                throw new Exception("引导操作的对话框未打开");
+            }
+            async Task SaveDialog(PlannerDialog dialog)
+            {
+                Invoke((Button)dialog.Part("PrimaryButton")!);
+                for (int i = 0; i < 40 && dialog.IsLoaded; i++) await Task.Delay(50);
+                await Task.Delay(100);
+            }
+            ClickTarget("TutorialNewProject");
+            var createDialog = await WaitDialog();
+            await Task.Delay(200);
+            if (guide.Visibility != Visibility.Collapsed) throw new Exception("表单打开时未隐藏原教程面板");
+            var companion = All<TeachingTip>(root).FirstOrDefault(t => t.IsOpen);
+            if (companion == null || !companion.Subtitle.Contains("项目名称")) throw new Exception("新建表单缺少针对性提示");
+            var tipPopup = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).FirstOrDefault(p => All<TextBlock>(p.Child).Any(t => t.Text == companion.Title));
+            if (tipPopup?.Child is not FrameworkElement tipSurface) throw new Exception("表单提示未实际渲染");
+            var tipBody = All<FrameworkElement>(tipSurface).First(e => e.Name == "ContentRootGrid");
+            await Capture(tipBody, output, "tutorial-form-companion");
+            var formBody = createDialog.Part("BackgroundElement")!;
+            var tipPoint = tipBody.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+            var formPoint = formBody.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+            if (tipPoint.X < formPoint.X + formBody.ActualWidth && tipPoint.X + tipBody.ActualWidth > formPoint.X && tipPoint.Y < formPoint.Y + formBody.ActualHeight && tipPoint.Y + tipBody.ActualHeight > formPoint.Y) throw new Exception("教程提示与表单正文重叠");
+            All<TextBox>(createDialog).First().Text = "教程操作测试";
+            await SaveDialog(createDialog);
+            if (guide.Step != 1) throw new Exception("保存新项目后未进入行程日引导");
+            await Capture(root, output, "tutorial-day-spotlight");
+            ClickTarget("TutorialAddDay");
+            var dayDialogForGuide = await WaitDialog();
+            All<TextBox>(dayDialogForGuide).First().Text = "杭州";
+            await SaveDialog(dayDialogForGuide);
+            if (guide.Step != 2) throw new Exception("保存行程日后未进入模块引导");
+            await Capture(root, output, "tutorial-item-spotlight");
+            ClickTarget("TutorialAddItem");
+            var pickerForGuide = await WaitDialog();
+            Invoke(All<Button>(pickerForGuide).First(b => All<TextBlock>(b).Any(t => t.Text == "景点与活动")));
+            PlannerDialog? itemDialog = null;
+            for (int i = 0; i < 60; i++)
+            {
+                itemDialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Select(p => Find<PlannerDialog>(p.Child)).FirstOrDefault(d => d != null && Find<FormEditor>(d) != null);
+                if (itemDialog != null) break;
+                await Task.Delay(50);
+            }
+            if (itemDialog == null) throw new Exception("模块编辑窗口未打开");
+            All<TextBox>(itemDialog).First().Text = "西湖";
+            await SaveDialog(itemDialog);
+            if (guide.Step != 3) throw new Exception("保存模块后未完成引导");
+            Invoke(All<Button>(guide).First(b => b.Content as string == "完成"));
+            await Task.Delay(100);
+            if (host.Content != null || All<TutorialGuide>(root).Any() || All<TutorialSpotlight>(root).Any()) throw new Exception("完成教程未返回行程或遮罩未清理");
+            App.Main.CloseUtility(); await Task.Delay(250);
+            await vm.OpenPath(Path.Combine(output, "sample.trip"));
+            var firstRunPath = Path.Combine(output, "first-run-" + Guid.NewGuid().ToString("N"));
+            var firstRunStore = new WorkspaceStore(firstRunPath, Path.Combine(firstRunPath, "projects"));
+            var firstRunWindow = new MainWindow(new MainViewModel(firstRunStore, new Dialogs()));
+            try
+            {
+                firstRunWindow.Activate();
+                await App.InitializeWindow(firstRunWindow, firstRunStore, null);
+                await Task.Delay(250);
+                var firstGuide = All<TutorialWelcome>(firstRunWindow.RootElement).FirstOrDefault() ?? throw new Exception("首次启动未打开欢迎界面");
+                if (!firstRunStore.NeedsTutorial) throw new Exception("首次教程提前标记完成");
+                Invoke(All<Button>(firstGuide).First(b => b.Content as string == "跳过教程"));
+                for (int attempt = 0; attempt < 40 && firstRunStore.NeedsTutorial; attempt++) await Task.Delay(50);
+                if (firstRunStore.NeedsTutorial) throw new Exception("跳过教程后未保存完成状态");
+            }
+            finally { firstRunWindow.Close(); }
+            results.Add("PASS 首次启动、操作引导及设置重新开始");
+        }
+        catch (Exception e) { results.Add("FAIL " + e); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "tutorial-results.txt"), results);
+    }
+    public static async Task RunForms(string output)
+    {
+        var results = new List<string>();
+        try
+        {
+            var root = App.Main.RootElement; var vm = App.Main.ViewModel;
+            for (int attempt = 0; root.XamlRoot == null && attempt < 30; attempt++) await Task.Delay(50);
+            foreach (string kind in Contract.Types.Keys)
+            {
+                var item = Planner.Item(kind, vm.Project!, vm.Day!.S("id"));
+                var form = Forms.Item(vm.Project!, item, vm.Day!.S("id"), (_, _) => Task.CompletedTask);
+                using var editor = new FormEditor(form);
+                var dialog = new PlannerDialog { Title = new TextBlock { Text = form.Title, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold }, Content = editor, PrimaryButtonText = "保存", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary, RequestedTheme = ElementTheme.Light, XamlRoot = root.XamlRoot };
+                dialog.Resources["ContentDialogMaxWidth"] = 760d;
+                var showing = dialog.ShowAsync();
+                try
+                {
+                    await Task.Delay(300);
+                    async Task Select(string label, string value)
+                    {
+                        var field = form.Sections.SelectMany(s => s.Fields).First(f => f.Label == label);
+                        var control = All<ClickComboBox>(editor).First(c => c.ItemsSource is IEnumerable<Choice> choices && choices.SequenceEqual(field.Choices));
+                        control.SelectedValue = value;
+                        await Task.Delay(80);
+                        if (field.Value != value) throw new Exception(label + " 未写入选择");
+                    }
+                    var originalTimeChoice = All<ClickComboBox>(editor).First(c => c.ItemsSource is IEnumerable<Choice> choices && choices.Any(x => x.Key == "period"));
+                    var originalCostChoice = All<ClickComboBox>(editor).First(c => c.ItemsSource is IEnumerable<Choice> choices && choices.Any(x => x.Key == "person"));
+                    if (kind == "activity")
+                    {
+                        originalTimeChoice.IsDropDownOpen = true;
+                        await Task.Delay(100);
+                        if (originalTimeChoice.ContainerFromIndex(0) is not ArrowComboBoxItem) throw new Exception("选择框弹出项未使用普通光标容器");
+                        originalTimeChoice.IsDropDownOpen = false;
+                        results.Add("PASS 选择框弹出及选项容器");
+                    }
+                    var originalText = All<TextBox>(editor).First();
+                    await Select("时间安排", "period");
+                    if (!All<ClickComboBox>(editor).Contains(originalTimeChoice) || !All<ClickComboBox>(editor).Contains(originalCostChoice) || !All<TextBox>(editor).Contains(originalText))
+                        throw new Exception("切换时间安排重建了无关控件");
+                    if (All<TimeInput>(editor).Any()) throw new Exception("时间段残留具体时间控件");
+                    await Select("时间安排", "time");
+                    if (All<TimeInput>(editor).Count() != 2) throw new Exception(kind + " 时间控件未实时刷新");
+                    var timeInput = All<TimeInput>(editor).First();
+                    var clockParts = All<TextBox>(timeInput).ToArray();
+                    clockParts[0].Text = "09"; clockParts[1].Text = "35";
+                    await Task.Delay(50);
+                    await Select("计价方式", "total");
+                    if (!All<TimeInput>(editor).Contains(timeInput)) throw new Exception("切换金额重建了时间输入框");
+                    clockParts[1].Text = "40";
+                    await Task.Delay(50);
+                    string stored = kind == "transport" ? item.A("legs")[0]!.O("departure").S("time") : item.O("schedule").S("start");
+                    if (stored != "09:40") throw new Exception(kind + " 复用时间控件未写入当前数据：" + stored);
+                    await Select("时间安排", "none");
+                    if (All<TimeInput>(editor).Any()) throw new Exception("未安排残留时间控件");
+                    await Select("计价方式", "total");
+                    if (All<TextBlock>(editor).Any(t => t.Text == "计价人数（1–100）")) throw new Exception("合计残留人数输入");
+                    await Select("计价方式", "person");
+                    if (!All<ClickComboBox>(editor).Contains(originalCostChoice)) throw new Exception("切换计价方式重建了选择框");
+                    if (All<TimeInput>(editor).Any()) throw new Exception("切换计价意外恢复时间控件");
+                    if (!All<TextBlock>(editor).Any(t => t.Text == "计价人数（1–100）")) throw new Exception("每人计价缺少人数输入");
+                    if (kind != "checklist")
+                    {
+                        var sectionList = form.Sections.ToList();
+                        int bookingIndex = sectionList.FindIndex(s => s.Title == "预订与预约");
+                        int amountIndex = sectionList.FindLastIndex(s => s.Fields.Any(f => f.Label == "金额"));
+                        if (bookingIndex <= amountIndex) throw new Exception("预订与预约未放在金额之后");
+                    }
+                    if (kind == "stay")
+                    {
+                        var action = form.Sections.SelectMany(s => s.Fields).First(f => f.Kind == "Choice" && f.Choices.Any(c => c.Label == "退房"));
+                        await Select(action.Label, action.Choices.First(c => c.Label == "退房").Key);
+                        if (All<TextBlock>(editor).Any(t => t.Text == "计价方式")) throw new Exception("退房仍显示金额");
+                    }
+                    if (kind == "transport")
+                    {
+                        var sections = form.Sections.First(s => s.Title == "第 1 程").Fields.Select(f => f.GroupHeading).Where(h => h != "").ToArray();
+                        if (!sections.SequenceEqual(new[] { "交通信息", "时间", "金额" })) throw new Exception("交通表单小节缺失");
+                        await Select("时间安排", "period");
+                        var timingFields = form.Sections.First(s => s.Title == "第 1 程").Fields.Select(f => f.Label).ToList();
+                        if (timingFields.IndexOf("出发行程日") < timingFields.IndexOf("时间段")) throw new Exception("行程日未移到时间段下方");
+                        await Select("时间安排", "none");
+                        form.Sections.SelectMany(s => s.Actions).First(a => a.Label == "添加下一程").Command.Execute(null);
+                        await Task.Delay(100);
+                        var amounts = form.Sections.SelectMany(s => s.Fields).Where(f => f.Label == "金额").ToArray();
+                        if (amounts.Length != 2) throw new Exception("多程缺少独立金额");
+                        amounts[0].Value = "8"; amounts[1].Value = "12";
+                        if (Planner.Planned(item) != 40) throw new Exception("分程金额计算错误");
+                        await Capture(dialog, output, "transport-form");
+                        var scroll = All<ScrollViewer>(editor).First();
+                        scroll.UpdateLayout(); scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+                        await Task.Delay(80);
+                        if (scroll.VerticalOffset <= 0) throw new Exception("交通分程检查未滚到表单底部");
+                        form.Sections.First(s => s.Title == "第 2 程").Actions.First(a => a.Label == "删除此程").Command.Execute(null);
+                        await Task.Delay(160);
+                        if (scroll.VerticalOffset > 1 || form.Sections.Any(s => s.Title == "第 2 程")) throw new Exception("删除分程后未回到表单顶部");
+                        if (Planner.Planned(item) != 16) throw new Exception("删除第二程未同步费用");
+                        results.Add("PASS 多程金额及日期顺序、删除分程费用同步");
+                    }
+                    var save = (Button)dialog.Part("PrimaryButton")!;
+                    var point = save.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(save.ActualWidth / 2, save.ActualHeight / 2));
+                    if (!VisualTreeHelper.FindElementsInHostCoordinates(point, save, false).Contains(save)) throw new Exception("原生弹窗按钮命中失败");
+                    if (kind == "activity")
+                    {
+                        await Capture(dialog, output, "form-light");
+                        dialog.RequestedTheme = ElementTheme.Dark;
+                        await Task.Delay(100);
+                        if (editor.ActualTheme != ElementTheme.Dark) throw new Exception("编辑弹窗未切换深色主题");
+                        await Capture(dialog, output, "form-dark");
+                        dialog.RequestedTheme = ElementTheme.Light;
+                    }
+                    results.Add("PASS " + kind + " 控件复用、时间写入、金额联动及原生弹窗命中");
+                }
+                finally { dialog.Hide(); await showing; }
+            }
+            var projectForm = Forms.Project(vm.Project!.Copy(), _ => Task.CompletedTask, false);
+            using (var projectEditor = new FormEditor(projectForm))
+            {
+                var projectDialog = new PlannerDialog { Title = "项目设置", Content = projectEditor, CloseButtonText = "取消", XamlRoot = root.XamlRoot };
+                projectDialog.Resources["ContentDialogMaxWidth"] = 760d;
+                var shown = projectDialog.ShowAsync();
+                try
+                {
+                    await Task.Delay(180);
+                    var remove = All<Button>(projectEditor).First(b => b.Content as string == "移除此人");
+                    if (VisualTreeHelper.GetParent(remove) is not Grid row || !All<TextBox>(row).Any()) throw new Exception("移除按钮与姓名不在同一排");
+                    var nameBox = All<TextBox>(row).First();
+                    double nameY = nameBox.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0, nameBox.ActualHeight / 2)).Y;
+                    double buttonY = remove.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0, remove.ActualHeight / 2)).Y;
+                    if (Math.Abs(nameY - buttonY) > 1) throw new Exception("姓名和移除按钮未垂直居中：" + (nameY-buttonY));
+                    await Capture(projectDialog, output, "project-form");
+                    results.Add("PASS 同行人员同排及控件对齐");
+                }
+                finally { projectDialog.Hide(); await shown; }
+            }
+            await vm.Execute("save"); await Task.Delay(80);
+            int saveNotices = 0;
+            System.ComponentModel.PropertyChangedEventHandler onNotice = (_, e) => { if (e.PropertyName == nameof(vm.Notice)) saveNotices++; };
+            vm.PropertyChanged += onNotice;
+            try { await vm.Execute("save"); await vm.Execute("save"); await Task.Delay(100); }
+            finally { vm.PropertyChanged -= onNotice; }
+            if (saveNotices != 2 || ((Border)root.FindName("Toast")).Visibility != Visibility.Visible) throw new Exception("重复保存未重新显示提示");
+            vm.Notice = "";
+            App.Main.OpenUtility(new SettingsPage(vm, App.Main.CloseUtility));
+            await vm.SetTheme("Dark"); await Task.Delay(100);
+            App.Main.CloseUtility(); await Task.Delay(300);
+            var badge = All<BookingBadge>(root).FirstOrDefault(b => b.Status == "已预订");
+            if (badge == null || All<TextBlock>(badge).First().Foreground is not SolidColorBrush badgeInk || badgeInk.Color.R != 0xAD)
+                throw new Exception("主题切换返回行程后预订颜色未刷新");
+            var pageSurface = (Grid)root.FindName("PageHost");
+            if (pageSurface.Background is not SolidColorBrush darkSurface || darkSurface.Color.A != 238) throw new Exception("深色页面透明资源未生效");
+            await vm.SetTheme("Light");
+            if (pageSurface.Background is not SolidColorBrush lightSurface || lightSurface.Color.A != 238) throw new Exception("浅色页面透明资源未生效");
+            if (App.Main.SystemBackdrop is not Microsoft.UI.Xaml.Media.DesktopAcrylicBackdrop) throw new Exception("桌面亚克力背景未启用");
+            results.Add("PASS 浅深色透明资源及亚克力背景");
+            vm.View = "budget"; await Task.Delay(120);
+            var chart = All<BudgetChart>(root).First(c => c.Mode == "Days");
+            var targets = chart.Children.OfType<Microsoft.UI.Xaml.Shapes.Rectangle>().Where(r => !string.IsNullOrEmpty(InstantTip.GetText(r))).ToList();
+            if (targets.Count != vm.DailyCosts.Count || targets.Any(r => r.Height < chart.ActualHeight - 46 || InstantTip.GetText(r).Contains("合计")))
+                throw new Exception("每日费用悬浮区域或原币提示不正确");
+            results.Add("PASS 每日费用整列悬浮范围及原币提示");
+            await Capture(root, output, "budget-details"); vm.View = "itinerary";
+            results.Add("PASS 重复保存提示及主题返回刷新");
+            foreach (var (view, name) in new[] { ("budget", "BudgetPage"), ("bookings", "BookingsPage") })
+            {
+                vm.View = view;
+                await Task.Delay(35);
+                var page = (FrameworkElement)root.FindName(name);
+                var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(page);
+                if (page.Visibility != Visibility.Visible || visual.Opacity < .5f) throw new Exception(view + " 切换时页面不可见");
+                await Task.Delay(300);
+                if (visual.Opacity < .99f) throw new Exception(view + " 动画未正常结束");
+            }
+            vm.View = "itinerary";
+            await Task.Delay(180);
+            results.Add("PASS 预算及预订切换动画可见并结束");
+            await RunTutorial(output);
+            var surface = new Border { Width = 40, Height = 40 }; root.Children.Add(surface);
+            try { Motion.Enter(surface); await Task.Delay(200); await Motion.Exit(surface); Motion.Reset(surface); }
+            finally { root.Children.Remove(surface); }
+            await Capture(root, output, "itinerary-polish");
+            var category = vm.Categories.FirstOrDefault();
+            var booking = vm.Bookings.FirstOrDefault();
+            App.Main.AppWindow.Resize(new Windows.Graphics.SizeInt32(1100, 640));
+            await Task.Delay(150);
+            var modules = (ListView)root.FindName("Modules");
+            var timeline = All<ScrollViewer>(modules).First();
+            timeline.ChangeView(null, timeline.ScrollableHeight, null, true);
+            await Task.Delay(80);
+            if (timeline.VerticalOffset <= 0) throw new Exception("切日检查未滚到行程底部");
+            await vm.Execute("next"); await Task.Delay(200);
+            if (timeline.VerticalOffset > 1) throw new Exception("下一天未回到行程顶部");
+            results.Add("PASS 下一天回到时间线顶部");
+            if (!ReferenceEquals(category, vm.Categories.FirstOrDefault()) || !ReferenceEquals(booking, vm.Bookings.FirstOrDefault()))
+                throw new Exception("切换行程日重建了全项目费用或预订汇总");
+            results.Add("PASS 切换行程日保留项目汇总");
+            if (vm.Notice != "") throw new Exception(vm.Notice);
+            results.Add("PASS 原生主题动画加载与结束");
+        }
+        catch (Exception e) { results.Add("FAIL " + e); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "form-results.txt"), results);
+    }
+    public static async Task Run(string output)
+    {
+        var results = new List<string>();
+        try
+        {
+            var root = App.Main.RootElement; var vm = App.Main.ViewModel;
+            await Task.Delay(500);
+            if (!vm.HasProject || vm.Days.Count != 3) throw new Exception("隔离样例未打开：" + vm.Notice);
+            await Capture(root, output, "01-itinerary"); results.Add("PASS WinUI 样例载入与每日行程渲染");
+            await App.Main.VerifyStableDragPreview(); results.Add("PASS 固定落点跨动画周期保持稳定，预览不改变数据顺序");
+            int collectionChanges = 0;
+            System.Collections.Specialized.NotifyCollectionChangedEventHandler changed = (_,_) => collectionChanges++;
+            vm.Items.CollectionChanged += changed; vm.Categories.CollectionChanged += changed; vm.Bookings.CollectionChanged += changed;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            for (int repeat = 0; repeat < 30; repeat++) { vm.View = "budget"; vm.View = "bookings"; vm.View = "itinerary"; }
+            vm.Items.CollectionChanged -= changed; vm.Categories.CollectionChanged -= changed; vm.Bookings.CollectionChanged -= changed;
+            if (collectionChanges != 0) throw new Exception("切页重复生成数据：" + collectionChanges);
+            await Task.Delay(350);
+            results.Add("PASS 连续90次切页保持数据集合，提交耗时 " + timer.ElapsedMilliseconds + " ms（含350ms动画等待）");
+            foreach (var view in new[] { "budget", "bookings" })
+            {
+                vm.View = view; await Task.Delay(350); await Capture(root, output, "02-" + view);
+                if (vm.Notice != "") throw new Exception(vm.Notice);
+                results.Add("PASS WinUI " + view + " 页面渲染");
+            }
+            vm.View = "itinerary"; ThemeService.Apply("Dark"); await Task.Delay(350);
+            vm.View = "budget"; await Task.Delay(150); await Capture(root, output, "03-dark-budget"); vm.View = "itinerary"; await Capture(root, output, "03-dark"); results.Add("PASS WinUI 深色主题渲染");
+            ThemeService.Apply("Light");
+            foreach (var kind in Contract.Types.Keys)
+            {
+                var item = Planner.Item(kind, vm.Project!, vm.Day!.S("id"));
+                var form = Forms.Item(vm.Project!, item, vm.Day!.S("id"), (_, _) => Task.CompletedTask);
+                if (kind == "transport") form.Sections.SelectMany(s => s.Fields).First(f => f.Label == "时间安排").Value = "time";
+                var editor = new FormEditor(form);
+                var dialog = new PlannerDialog { Title = new TextBlock { Text = form.Title, FontSize = 22, FontWeight = Microsoft.UI.Text.FontWeights.Bold }, Content = editor, PrimaryButtonText = "保存", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary, XamlRoot = root.XamlRoot, RequestedTheme = ElementTheme.Light };
+                dialog.Resources["ContentDialogMaxWidth"] = 760d;
+                var operation = dialog.ShowAsync(); await Task.Delay(350);
+                await Capture(dialog, output, "04-form-" + kind);
+                if (editor.ActualWidth < 280 || editor.ActualHeight < 100) throw new Exception(kind + " 表单尺寸异常");
+                var save = (Button)(dialog.Part("PrimaryButton") ?? throw new Exception("缺少保存按钮"));
+                var cancel = (Button)(dialog.Part("CloseButton") ?? throw new Exception("缺少取消按钮"));
+                if (dialog.Part("BackgroundElement") is not FrameworkElement { ActualWidth: > 0 }) throw new Exception("弹窗动画没有连接当前窗口");
+                var saveAt = save.TransformToVisual(dialog).TransformPoint(new Windows.Foundation.Point());
+                var cancelAt = cancel.TransformToVisual(dialog).TransformPoint(new Windows.Foundation.Point());
+                if (save.ActualWidth < 60 || cancel.ActualWidth < 60 || save.ActualWidth > 180 || cancel.ActualWidth > 180 ||
+                    !(saveAt.X + save.ActualWidth <= cancelAt.X || cancelAt.X + cancel.ActualWidth <= saveAt.X) ||
+                    Math.Abs(saveAt.Y - cancelAt.Y) > 1)
+                    throw new Exception($"{kind} 保存/取消按钮重叠或未对齐: save={saveAt.X},{saveAt.Y},{save.ActualWidth}; cancel={cancelAt.X},{cancelAt.Y},{cancel.ActualWidth}; commands={dialog.Part("CommandSpace")?.ActualWidth}/{dialog.Part("CommandSpace")?.MaxWidth}");
+                foreach (var target in new FrameworkElement[] { save, cancel, All<TextBox>(editor).First(t => t.IsEnabled && t.ActualWidth > 0) })
+                {
+                    var hitPoint = target.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(target.ActualWidth / 2, target.ActualHeight / 2));
+                    if (!VisualTreeHelper.FindElementsInHostCoordinates(hitPoint, target, false).Contains(target))
+                        throw new Exception(kind + " 弹窗控件中心无法命中：" + target.GetType().Name);
+                }
+                foreach (var number in All<NumberBox>(editor)) if (number.SpinButtonPlacementMode != NumberBoxSpinButtonPlacementMode.Hidden) throw new Exception("数字输入仍显示增减按钮");
+                dialog.Hide(); await operation;
+                results.Add("PASS WinUI " + kind + " 表单布局及输入框/保存/取消中心命中");
+            }
+            App.Main.OpenUtility(new SettingsPage(vm, App.Main.CloseUtility)); await Task.Delay(250);
+            await Capture(root, output, "05-settings"); App.Main.CloseUtility(); results.Add("PASS 独立设置页面");
+            var pdfPage = new PdfPage(vm.Project!.Copy(), vm.Day!.S("id"), App.Main.CloseUtility); App.Main.OpenUtility(pdfPage); for (int attempt = 0; attempt < 100 && !pdfPage.IsReady; attempt++) await Task.Delay(100); if (!pdfPage.IsReady) throw new Exception("PDF预览没有生成");
+            await Task.Delay(800);
+            int expectedPages = ExportService.Layout(vm.Project!, new ExportOptions(), vm.Day!.S("id")).Pages.Count;
+            if (pdfPage.PreviewPageCount != expectedPages) throw new Exception("连续预览缺少全程页面");
+            await Capture(root, output, "06-pdf-page"); App.Main.CloseUtility(); results.Add("PASS 独立PDF页面与预览渲染");
+            await vm.Execute("item-new"); await Task.Delay(300);
+            var popups = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot);
+            var picker = popups.Select(p => Find<ContentDialog>(p.Child)).FirstOrDefault(p => p != null);
+            if (picker == null) throw new Exception("模块选择器没有打开");
+            await Capture(picker, output, "07-module-picker"); picker.Hide(); await Task.Delay(250); results.Add("PASS 六类模块图文选择器");
+            var dayForm = new FormEditor(Forms.Day(vm.Day!.Copy(), _ => Task.CompletedTask, "编辑行程日"));
+            var dayDialog = new PlannerDialog { Title = "编辑行程日", Content = dayForm, CloseButtonText = "取消", XamlRoot = root.XamlRoot };
+            var dayOperation = dayDialog.ShowAsync(); await Task.Delay(300);
+            if (Find<CalendarDatePicker>(dayForm) == null) throw new Exception("缺少原生日期选择器");
+            await Capture(dayDialog, output, "09-day-form"); dayDialog.Hide(); await dayOperation;
+            results.Add("PASS 原生日期选择器渲染");
+            var longProject = Planner.Duplicate(vm.Project!);
+            var last = J.Date(longProject.A("days").Last()!.S("date"));
+            for (int i = 1; i <= 21; i++) longProject.A("days").Add(Planner.Day(last.AddDays(i).ToString("yyyy-MM-dd"), "长行程城市" + i));
+            string longPath = Path.Combine(output, "many-days.trip"); await File.WriteAllTextAsync(longPath, Contract.Write(longProject)); await vm.OpenPath(longPath); await Task.Delay(300);
+            var strip = (ScrollViewer)root.FindName("DayScroll");
+            if (strip.ScrollableWidth <= 0 || strip.ViewportWidth <= 0) throw new Exception("多日期水平滚动布局异常");
+            strip.ChangeView(strip.ScrollableWidth, null, null, true); await Task.Delay(200); await Capture(root, output, "08-many-days");
+            results.Add("PASS 24个行程日独立横向滚动布局");
+            await vm.OpenPath(Path.Combine(output, "sample.trip"));
+            vm.SidebarVisible = false;
+            App.Main.AppWindow.Resize(new Windows.Graphics.SizeInt32(980, 760)); await Task.Delay(350);
+            var pane = (FrameworkElement)root.FindName("PaneContent"); var toggle = (FrameworkElement)root.FindName("SidebarToggle");
+            var point = toggle.TransformToVisual(pane).TransformPoint(new Windows.Foundation.Point());
+            if (pane.ActualWidth > 57 || point.X < 0 || point.X + toggle.ActualWidth > 57) throw new Exception("侧栏收起后展开按钮不在可见范围");
+            vm.SidebarVisible = true; await Task.Delay(150); if (pane.ActualWidth < 230) throw new Exception("侧栏无法展开"); vm.SidebarVisible = false;
+            await Capture(root, output, "05-narrow"); results.Add("PASS WinUI 收起侧栏与窗口缩放渲染");
+        }
+        catch (Exception e) { results.Add("FAIL " + e); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "native-results.txt"), results);
+    }
+    static T? Find<T>(DependencyObject item) where T : DependencyObject
+    {
+        if (item is T match) return match;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(item); i++) { var result = Find<T>(VisualTreeHelper.GetChild(item, i)); if (result != null) return result; }
+        return null;
+    }
+    static IEnumerable<T> All<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T value) yield return value;
+        for (int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+            foreach (var child in All<T>(VisualTreeHelper.GetChild(root,i))) yield return child;
+    }
+    static async Task Capture(FrameworkElement element, string directory, string name)
+    {
+        element.UpdateLayout();
+        var bitmap = new RenderTargetBitmap(); await bitmap.RenderAsync(element);
+        if (bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0) throw new Exception("空白渲染：" + name);
+        var pixels = await bitmap.GetPixelsAsync();
+        var file = await StorageFile.GetFileFromPathAsync(CreateFile(Path.Combine(directory, name + ".png")));
+        using var stream = await file.OpenAsync(FileAccessMode.ReadWrite);
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+        var reader = Windows.Storage.Streams.DataReader.FromBuffer(pixels); var data = new byte[pixels.Length]; reader.ReadBytes(data);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, data);
+        await encoder.FlushAsync();
+    }
+    static string CreateFile(string path) { using (File.Create(path)) { } return path; }
+}
+

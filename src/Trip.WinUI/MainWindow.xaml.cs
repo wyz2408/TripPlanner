@@ -1,0 +1,373 @@
+﻿using System.ComponentModel;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Trip.App.ViewModels;
+using Trip.Core;
+using Trip.WinUI.Views;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
+using Windows.System;
+
+namespace Trip.WinUI;
+public sealed partial class MainWindow : Window
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForWindow(nint hwnd);
+    public MainViewModel ViewModel { get; }
+    public Grid RootElement => Root;
+    bool closing, motionQueued, resetTimelineScroll, removalMotionQueued;
+    string lastAnimatedView = "", lastAnimatedDay = "";
+
+    public MainWindow(MainViewModel vm)
+    {
+        ViewModel = vm; InitializeComponent(); Root.DataContext = vm; PaneContent.DataContext = vm; Title = "旅行规划"; AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico")); SystemBackdrop = new DesktopAcrylicBackdrop(); ExtendsContentIntoTitleBar = true; SetTitleBar(TitleDrag); var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        int width = (int)(area.Width * .88), height = (int)(area.Height * .88);
+        AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height)); AppWindow.Closing += OnClosing;
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            // Sidebar + timeline stop fitting below this; presenter limits are physical pixels.
+            double scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
+            presenter.PreferredMinimumWidth = Math.Min((int)(880 * scale), area.Width); presenter.PreferredMinimumHeight = Math.Min((int)(580 * scale), area.Height);
+        } Root.ActualThemeChanged += (_, _) => UpdateTitleBar(); vm.PropertyChanged += OnChanged; Root.KeyDown += OnKey;
+        InitializeDragging(); Root.AllowDrop = true; Root.Drop += OnFiles; Root.DragOver += (_, e) => { if (e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = DataPackageOperation.Copy; }; UpdateUi();
+        Closed += (_, _) => { StopTutorialTracking(); tutorialGuide?.Dispose(); };
+        vm.Items.CollectionChanged += (_, e) =>
+        {
+            if (!IsDragging && !removalMotionQueued && lastAnimatedDay == (ViewModel.Day?.S("id") ?? "") && e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Remove)
+            {
+                var positions = CaptureModulePositions();
+                removalMotionQueued = true;
+                string day = lastAnimatedDay;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    removalMotionQueued = false;
+                    if (!IsDragging && day == (ViewModel.Day?.S("id") ?? "")) AnimateModulePositions(positions);
+                });
+            }
+        };
+    }
+    void OnBudgetSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        bool narrow = BudgetCharts.ActualWidth < 920;
+        var second = (FrameworkElement)BudgetCharts.Children[1]; Grid.SetColumn(second, narrow ? 0 : 1); Grid.SetRow(second, narrow ? 1 : 0);
+        BudgetCharts.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+    }
+    void OnModuleSizeChanged(object sender, SizeChangedEventArgs e) => SizeModule((Grid)sender);
+    void OnModuleLoaded(object sender, RoutedEventArgs e) => SizeModule((Grid)sender);
+    static void SizeModule(Grid grid)
+    {
+        if (grid.DataContext is not ItemRow row) return;
+        var card = grid.Children.OfType<Border>().FirstOrDefault(b => Grid.GetColumn(b) == 1);
+        if (card == null) return;
+        card.HorizontalAlignment = row.IsTransport ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+        card.Margin = row.IsTransport ? new Thickness(9, 0, 0, 0) : new Thickness(0);
+        double width = row.IsTransport ? Math.Max(0, (grid.ActualWidth - 78) * .86 - 9) : double.NaN;
+        // Skip sub-pixel width changes so a window resize does not re-measure every card each frame.
+        if (!(double.IsNaN(width) && double.IsNaN(card.Width)) && !(Math.Abs(width - card.Width) < .5)) card.Width = width;
+        var background = ModuleColor.For(row.Kind);
+        if (!ReferenceEquals(card.Background, background)) card.Background = background;
+    }
+    public void Report(string message) { ViewModel.Notice = message; }
+    void OnChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ViewModel.Notice)) UpdateToast();
+        if (e.PropertyName == nameof(ViewModel.DayNotes)) UpdateDayNotes();
+        if (e.PropertyName is nameof(ViewModel.View) or nameof(ViewModel.HasProject) or nameof(ViewModel.Title) or nameof(ViewModel.SidebarVisible)) UpdateUi();
+        if (e.PropertyName is nameof(ViewModel.View) or nameof(ViewModel.DayTitle)) QueueContentTransition();
+    }
+    void QueueContentTransition()
+    {
+        string day = ViewModel.Day?.S("id") ?? "";
+        if (lastAnimatedView == ViewModel.View && lastAnimatedDay == day) return;
+        resetTimelineScroll |= lastAnimatedDay != day;
+        lastAnimatedView = ViewModel.View;
+        lastAnimatedDay = day;
+        if (motionQueued) return;
+        motionQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            motionQueued = false;
+            if (ViewModel.View == "itinerary")
+            {
+                Modules.UpdateLayout();
+                if (resetTimelineScroll)
+                {
+                    // The previous/next buttons are in the footer. Move keyboard
+                    // focus before resetting so WinUI cannot reveal that footer again.
+                    Modules.Focus(FocusState.Programmatic);
+                    Descendant<ScrollViewer>(Modules)?.ChangeView(null, 0, null, true);
+                    resetTimelineScroll = false;
+                }
+                foreach (var item in ViewModel.Items)
+                    if (Modules.ContainerFromItem(item) is UIElement element) { Motion.Reposition(element, 10); Motion.Fade(element, .75f); }
+            }
+            else
+            {
+                UIElement page = ViewModel.View == "budget" ? BudgetPage : BookingsPage;
+                Motion.Reposition(page, 10);
+                Motion.Fade(page, .75f);
+            }
+        });
+    }
+    void UpdateUi() { PaneContent.Width = ViewModel.SidebarVisible ? 236 : 56; Shell.IsPaneOpen = ViewModel.SidebarVisible; SidebarGlyph.Glyph = ViewModel.SidebarVisible ? "\uE76B" : "\uE700"; Title = ViewModel.Title + " · 旅行规划"; EmptyState.Visibility = ViewModel.HasProject ? Visibility.Collapsed : Visibility.Visible; ItineraryPage.Visibility = ViewModel.HasProject && ViewModel.View == "itinerary" ? Visibility.Visible : Visibility.Collapsed; BudgetPage.Visibility = ViewModel.HasProject && ViewModel.View == "budget" ? Visibility.Visible : Visibility.Collapsed; BookingsPage.Visibility = ViewModel.HasProject && ViewModel.View == "bookings" ? Visibility.Visible : Visibility.Collapsed; ItineraryTab.IsChecked = ViewModel.View == "itinerary"; BudgetTab.IsChecked = ViewModel.View == "budget"; BookingsTab.IsChecked = ViewModel.View == "bookings"; }
+    void RefreshThemeSurfaces(DependencyObject parent)
+    {
+        if (parent is BookingBadge badge) badge.RefreshTheme(Root.ActualTheme);
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++) RefreshThemeSurfaces(VisualTreeHelper.GetChild(parent, i));
+    }
+    public void UpdateTitleBar() { RefreshThemeSurfaces(Root); foreach (var row in ViewModel.Items) if (Modules.ContainerFromItem(row) is FrameworkElement container && Descendant<Grid>(container) is Grid grid) SizeModule(grid);  if (!AppWindowTitleBar.IsCustomizationSupported()) return; AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonForegroundColor = Root.ActualTheme == ElementTheme.Dark ? Colors.White : Colors.Black; }
+    async void OnAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action }) { if (action == "pdf" && ViewModel.Project != null) { OpenUtility(new PdfPage(ViewModel.Project.Copy(), ViewModel.Day?.S("id") ?? "", CloseUtility)); return; } if (action is "new" or "open") CloseUtility(); await ViewModel.Execute(action); } }
+    int utilityRevision;
+    public void OpenUtility(UIElement page) { utilityRevision++; if (UtilityHost.Content is IDisposable old) old.Dispose(); UtilityHost.Content = page; UtilityHost.Visibility = Visibility.Visible; EditorHost.Visibility = Visibility.Collapsed; Motion.Enter(page); }
+    public async void CloseUtility()
+    {
+        if (UtilityHost.Content == null) return;
+        int revision = ++utilityRevision;
+        if (UtilityHost.Content is UIElement page) await Motion.Exit(page);
+        if (revision != utilityRevision) return;
+        if (UtilityHost.Content is IDisposable disposable) disposable.Dispose();
+        UtilityHost.Content = null; UtilityHost.Visibility = Visibility.Collapsed; EditorHost.Visibility = Visibility.Visible; RefreshThemeSurfaces(Root); Motion.Fade(EditorHost);
+    }
+    int notesRevision;
+    string notesDay = "";
+    async void UpdateDayNotes()
+    {
+        int revision = ++notesRevision;
+        string day = ViewModel.Day?.S("id") ?? "";
+        bool changedDay = notesDay != day; notesDay = day;
+        bool visible = !string.IsNullOrWhiteSpace(ViewModel.DayNotes);
+        if (changedDay || !DayNotesHost.IsLoaded || !Motion.Enabled)
+        {
+            Motion.Reset(DayNotesText);
+            DayNotesText.Text = ViewModel.DayNotes;
+            DayNotesHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+        if (!visible && DayNotesHost.Visibility == Visibility.Visible)
+        {
+            await Motion.FadeOut(DayNotesText);
+            if (revision != notesRevision) return;
+        }
+        var positions = CaptureModulePositions();
+        double dividerY = DayDivider.TransformToVisual(Root).TransformPoint(new Windows.Foundation.Point()).Y;
+        DayNotesText.Text = ViewModel.DayNotes;
+        DayNotesHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        // One layout pass; native reposition animations move the divider and cards.
+        // Animating Height every frame relaid out the entire itinerary while scrolling.
+        Modules.UpdateLayout();
+        Motion.Reposition(DayDivider, dividerY - DayDivider.TransformToVisual(Root).TransformPoint(new Windows.Foundation.Point()).Y);
+        AnimateModulePositions(positions);
+        if (visible) Motion.Fade(DayNotesText);
+    }
+    internal void ShowSettings() => OpenUtility(new SettingsPage(ViewModel, CloseUtility, () => ShowTutorial(CloseUtility)));
+    void OnAppSettings(object sender, RoutedEventArgs e) => ShowSettings();
+    TutorialGuide? tutorialGuide;
+    TutorialWelcome? tutorialWelcome;
+    TutorialSpotlight? tutorialSpotlight;
+    TeachingTip? tutorialDialogTip;
+    PlannerDialog? tutorialDialog;
+    internal void TutorialDialogOpened(PlannerDialog dialog)
+    {
+        if (tutorialGuide == null) return;
+        tutorialDialog = dialog;
+        tutorialGuide.Visibility = Visibility.Collapsed;
+        if (tutorialSpotlight != null) tutorialSpotlight.Visibility = Visibility.Collapsed;
+        string title = dialog.Title is TextBlock heading ? heading.Text : dialog.Title?.ToString() ?? "";
+        string help = title.Contains("项目") ? "填写项目名称；其他规划选项可以先保持默认。完成后点击右下角“保存”。"
+            : title.Contains("行程日") ? "选择出行日期并填写当天城市，然后点击“保存”。"
+            : dialog.Content is FormEditor ? "先填写名称，再按需要选择时间、金额和备注，最后点击“保存”。"
+            : "选择一种模块类型，即可进入对应的编辑表单。";
+        tutorialDialogTip = new TeachingTip { Title = "操作引导 · 当前表单", Subtitle = help, Target = dialog.Part("BackgroundElement") ?? dialog.Part("Container"), PreferredPlacement = TeachingTipPlacementMode.Right, IsLightDismissEnabled = false, ShouldConstrainToRootBounds = true, MaxWidth = 300 };
+        Root.Children.Add(tutorialDialogTip); tutorialDialogTip.IsOpen = true;
+    }
+    internal void TutorialDialogClosed(PlannerDialog dialog)
+    {
+        if (tutorialDialog != dialog) return;
+        tutorialDialog = null;
+        if (tutorialDialogTip != null) { tutorialDialogTip.IsOpen = false; Root.Children.Remove(tutorialDialogTip); tutorialDialogTip = null; }
+        if (tutorialGuide != null) { tutorialGuide.Visibility = Visibility.Visible; lastTutorialRect = default; PositionTutorial(null, EventArgs.Empty); }
+    }
+    Windows.Foundation.Rect lastTutorialRect;
+    bool tutorialPositionQueued;
+    ScrollViewer? tutorialScroll;
+    void QueueTutorialPosition()
+    {
+        if (tutorialGuide == null || tutorialPositionQueued) return;
+        tutorialPositionQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            tutorialPositionQueued = false;
+            PositionTutorial(null, EventArgs.Empty);
+        });
+    }
+    void OnTutorialSizeChanged(object sender, SizeChangedEventArgs e) => QueueTutorialPosition();
+    void OnTutorialTargetLoaded(object sender, RoutedEventArgs e) => QueueTutorialPosition();
+    void OnTutorialScroll(object? sender, ScrollViewerViewChangedEventArgs e) => QueueTutorialPosition();
+    void StopTutorialTracking()
+    {
+        Root.SizeChanged -= OnTutorialSizeChanged;
+        if (tutorialGuide != null) tutorialGuide.SizeChanged -= OnTutorialSizeChanged;
+        if (tutorialScroll != null) tutorialScroll.ViewChanged -= OnTutorialScroll;
+        tutorialScroll = null;
+        HighlightTutorial(-1);
+        if (tutorialDialogTip != null)
+        {
+            tutorialDialogTip.IsOpen = false;
+            tutorialDialogTip.Target = null;
+            Root.Children.Remove(tutorialDialogTip);
+            tutorialDialogTip = null;
+        }
+        tutorialDialog = null;
+    }
+    void PositionTutorial(object? sender, object e)
+    {
+        if (tutorialGuide == null || tutorialSpotlight == null) return;
+        if (tutorialDialog != null) return;
+        var button = tutorialTarget;
+        if (button == null) { if (tutorialSpotlight.Visibility == Visibility.Collapsed) return; tutorialSpotlight.Visibility = Visibility.Collapsed; tutorialGuide.HorizontalAlignment = HorizontalAlignment.Center; tutorialGuide.VerticalAlignment = VerticalAlignment.Center; tutorialGuide.Margin = new Thickness(20); return; }
+        if (!button.IsLoaded || button.ActualWidth <= 0) return;
+        var point = button.TransformToVisual(Root).TransformPoint(new Windows.Foundation.Point());
+        double x = Math.Clamp(point.X, 0, Root.ActualWidth), y = Math.Clamp(point.Y, 0, Root.ActualHeight);
+        var rect = new Windows.Foundation.Rect(x, y, Math.Max(0, Math.Min(button.ActualWidth, Root.ActualWidth - x)), Math.Max(0, Math.Min(button.ActualHeight, Root.ActualHeight - y)));
+        // Only target, viewport and guide-size changes request positioning.
+        // Hover state changes must never feed back through a global layout observer.
+        double cardWidth = Math.Min(390, Math.Max(120, Root.ActualWidth - 32));
+        double cardHeight = tutorialGuide.ActualHeight > 0 ? tutorialGuide.ActualHeight : 260;
+        double left = rect.Right + 20;
+        double top = rect.Top;
+        if (left + cardWidth > Root.ActualWidth - 16) { left = rect.Right - cardWidth; top = rect.Bottom + 20; }
+        left = Math.Clamp(left, 16, Math.Max(16, Root.ActualWidth - cardWidth - 16));
+        top = Math.Clamp(top, 16, Math.Max(16, Root.ActualHeight - cardHeight - 16));
+        var margin = new Thickness(left, top, 0, 0);
+        if (rect == lastTutorialRect && tutorialGuide.Margin == margin && tutorialSpotlight.Width == Root.ActualWidth && tutorialSpotlight.Height == Root.ActualHeight) return;
+        lastTutorialRect = rect;
+        tutorialSpotlight.Width = Root.ActualWidth; tutorialSpotlight.Height = Root.ActualHeight;
+        tutorialSpotlight.Place(rect, Root.ActualWidth, Root.ActualHeight, button.CornerRadius.TopLeft);
+        tutorialGuide.Width = cardWidth; tutorialGuide.HorizontalAlignment = HorizontalAlignment.Left; tutorialGuide.VerticalAlignment = VerticalAlignment.Top; tutorialGuide.Margin = margin;
+    }
+    Button? tutorialTarget;
+    void HighlightTutorial(int step)
+    {
+        if (tutorialTarget != null)
+        {
+            tutorialTarget.SizeChanged -= OnTutorialSizeChanged;
+            tutorialTarget.Loaded -= OnTutorialTargetLoaded;
+        }
+        tutorialTarget = step switch { 0 => TutorialNewProject, 1 => TutorialAddDay, 2 => TutorialAddItem, _ => null };
+        if (tutorialTarget != null)
+        {
+            tutorialTarget.SizeChanged += OnTutorialSizeChanged;
+            tutorialTarget.Loaded += OnTutorialTargetLoaded;
+            tutorialTarget.StartBringIntoView();
+        }
+        lastTutorialRect = default;
+        QueueTutorialPosition();
+    }
+    public void ShowTutorial(Action finished)
+    {
+        CloseUtility();
+        StopTutorialTracking();
+        if (tutorialSpotlight != null) { Root.Children.Remove(tutorialSpotlight); tutorialSpotlight = null; }
+        if (tutorialWelcome != null) Root.Children.Remove(tutorialWelcome);
+        if (tutorialGuide != null) { Root.Children.Remove(tutorialGuide); tutorialGuide.Dispose(); }
+        tutorialGuide = null; HighlightTutorial(-1);
+        var welcome = new TutorialWelcome(() =>
+        {
+            RemoveWelcome();
+            BeginTutorial(finished);
+        }, () => { RemoveWelcome(); finished(); });
+        tutorialWelcome = welcome;
+        Grid.SetRowSpan(welcome, 2); Root.Children.Add(welcome);
+    }
+    void RemoveWelcome()
+    {
+        if (tutorialWelcome != null) Root.Children.Remove(tutorialWelcome);
+        tutorialWelcome = null;
+        TutorialNewProject.Focus(FocusState.Programmatic);
+    }
+    void BeginTutorial(Action finished)
+    {
+        ViewModel.SidebarVisible = true;
+        tutorialSpotlight = new TutorialSpotlight(); Grid.SetRowSpan(tutorialSpotlight, 2); Root.Children.Add(tutorialSpotlight);
+        var guide = new TutorialGuide(ViewModel, () =>
+        {
+            StopTutorialTracking();
+            if (tutorialSpotlight != null) { Root.Children.Remove(tutorialSpotlight); tutorialSpotlight = null; }
+            if (tutorialGuide != null) { Root.Children.Remove(tutorialGuide); tutorialGuide.Dispose(); tutorialGuide = null; }
+            HighlightTutorial(-1);
+            finished();
+        }, HighlightTutorial);
+        tutorialGuide = guide;
+        Grid.SetRowSpan(guide, 2);
+        Root.Children.Add(guide);
+        Root.SizeChanged += OnTutorialSizeChanged;
+        guide.SizeChanged += OnTutorialSizeChanged;
+        tutorialScroll = Descendant<ScrollViewer>(Modules);
+        if (tutorialScroll != null) tutorialScroll.ViewChanged += OnTutorialScroll;
+        QueueTutorialPosition();
+        Motion.Enter(guide);
+    }
+    void OnSelectDay(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: DayLink day }) ViewModel.SelectedDay = day; }
+    async void OnItemAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action, DataContext: ItemRow row }) { var positions = action is "up" or "down" ? CaptureModulePositions() : null; await ViewModel.Execute(action + "|" + row.Id); if (positions != null) AnimateModulePositions(positions); } }
+    async void OnBookingAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action, DataContext: BookingRow row }) await ViewModel.Execute(action + "|" + row.Id); }
+    async void OnProject(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ProjectLink row }) { CloseUtility(); await ViewModel.Execute("project|" + row.Id); } }
+    void Menu(FrameworkElement target, IEnumerable<(string Label, string Action)> actions, Windows.Foundation.Point? position = null) { var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true }; foreach (var (label, command) in actions) { var item = new MenuFlyoutItem { Text = label }; item.Click += async (_, _) => await ViewModel.Execute(command); flyout.Items.Add(item); } if (position is { } point) flyout.ShowAt(target, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point }); else flyout.ShowAt(target); }
+    static IEnumerable<(string Label, string Action)> ModuleActions(string id) => new[] { ("复制", "item-copy"), ("转换类型", "convert"), ("移动到其他日期", "item-move"), ("删除", "item-delete") }.Select(x => (x.Item1, x.Item2 + "|" + id));
+    void OnItemMenu(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ItemRow row } target) Menu(target, ModuleActions(row.Id)); }
+
+    void OnProjectMenu(object sender, RightTappedRoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ProjectLink row } target) { e.Handled = true; Menu(target, new[] { ("打开", "project"), ("复制项目", "project-copy"), ("另存为", "project-save-as"), ("删除项目", "project-delete") }.Select(x => (x.Item1, x.Item2 + "|" + row.Id))); } }
+    string shownNotice = "";
+    int noticeRevision;
+    async void UpdateToast()
+    {
+        shownNotice = ViewModel.Notice; int ticket = ++noticeRevision;
+        ToastText.Text = shownNotice; Toast.Visibility = shownNotice == "" ? Visibility.Collapsed : Visibility.Visible;
+        if (shownNotice == "") return;
+        Motion.Reset(Toast); Motion.Fade(Toast); await Task.Delay(2500);
+        if (ticket != noticeRevision) return; await Motion.Exit(Toast); if (ticket == noticeRevision) ViewModel.Notice = "";
+    }
+    void OnModuleRightTapped(object sender, RightTappedRoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ItemRow row } target) { e.Handled = true; Menu(target, ModuleActions(row.Id), e.GetPosition(target)); } }
+    void OnBlankRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (e.Handled || !ViewModel.HasProject || IsDragging) return;
+        // Only the itinerary's empty surface; controls retain their own menus.
+        for (var element = e.OriginalSource as DependencyObject; element != null && element != ItineraryPage; element = VisualTreeHelper.GetParent(element))
+            if (element is ButtonBase or TextBox or ComboBox or ScrollBar) return;
+        var menu = new MenuFlyout { ShouldConstrainToRootBounds = true };
+        var add = new MenuFlyoutItem { Text = "添加模块" };
+        add.Click += async (_, _) => await ViewModel.Execute("item-new");
+        var undo = new MenuFlyoutItem { Text = "撤销", IsEnabled = ViewModel.CanUndo };
+        undo.Click += async (_, _) => await ViewModel.Execute("undo");
+        menu.Items.Add(add); menu.Items.Add(undo);
+        menu.ShowAt(ItineraryPage, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = e.GetPosition(ItineraryPage) });
+        e.Handled = true;
+    }
+    async void OnKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (tutorialWelcome != null) return;
+        if (e.Key == VirtualKey.Escape && IsDragging) { CancelModuleDrag(); e.Handled = true; return; }
+        bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down); bool shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (ctrl && e.Key == VirtualKey.S) { e.Handled = true; await ViewModel.Execute(shift ? "save-as" : "save"); return; }
+        if (e.OriginalSource is TextBox or ComboBox) return; string? command = ctrl ? e.Key switch { VirtualKey.Z => shift ? "redo" : "undo", VirtualKey.Y => "redo", VirtualKey.O => "open", VirtualKey.N => "new", _ => null } : e.Key switch { VirtualKey.Delete => "item-delete", VirtualKey.Enter => "item-edit", _ => null }; if (command != null) { e.Handled = true; await ViewModel.Execute(command); }
+    }
+    async void OnFiles(object sender, DragEventArgs e) { if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return; var deferral = e.GetDeferral(); try { var items = await e.DataView.GetStorageItemsAsync(); var path = items.FirstOrDefault()?.Path; if (path != null) await ViewModel.OpenPath(path); } catch (Exception error) { Report(error.Message); } finally { deferral.Complete(); } }
+    async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (closing) return; args.Cancel = true;
+        string? failure = null;
+        try { await ViewModel.Flush(); }
+        catch (Exception e) { failure = e.Message; }
+        // A persistent save failure (file moved or edited externally) must not trap the user in the window.
+        if (failure != null && !await ConfirmDiscard(failure)) return;
+        closing = true; Close();
+    }
+    async Task<bool> ConfirmDiscard(string failure)
+    {
+        try { return await new Trip.App.Services.Dialogs().Confirm("保存失败", failure + "\n\n可取消后使用“另存为”保存修改。仍要放弃未保存的修改并退出吗？"); }
+        catch (Exception) { Report("保存尚未完成，请先关闭当前对话框或另存后再退出。" + failure); return false; }
+    }
+}

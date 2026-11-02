@@ -1,0 +1,83 @@
+{
+  "name": "personal-trip-planner",
+  "version": "1.0.0",
+  "description": "Offline personal travel planning for Windows",
+  "author": "Trip Planner",
+  "private": true,
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "node desktop/build-installer.cjs"
+  },
+  "devDependencies": {
+    "electron": "44.4.5",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "local.tripplanner.desktop",
+    "productName": "TripPlanner",
+    "directories": {
+      "output": "../desktop-build",
+      "buildResources": "assets"
+    },
+    "files": [
+      "index.html",
+      "ui.css",
+      "model.js",
+      "app.js",
+      "platform.js",
+      "motion.js",
+      "drag.js",
+      "print.js",
+      "desktop/main.cjs",
+      "desktop/store.cjs",
+      "desktop/preload.cjs",
+      "assets/trip-sans.woff",
+      "assets/OFL.txt",
+      "assets/icon.png",
+      "assets/project.ico",
+      "package.json",
+      "budget.js",
+      "desktop/chrome.js"
+    ],
+    "asar": true,
+    "compression": "normal",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "signExecutable": false,
+      "artifactName": "TripPlanner-Setup-1.0.0-x64.exe"
+    },
+    "fileAssociations": [
+      {
+        "ext": "trip",
+        "name": "旅行规划项目",
+        "description": "旅行规划项目文件",
+        "role": "Editor",
+        "icon": "assets/project.ico"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "旅行规划",
+      "deleteAppDataOnUninstall": false
+    },
+    "extraResources": [
+      {
+        "from": "assets/project.ico",
+        "to": "project.ico"
+      }
+    ]
+  }
+}
