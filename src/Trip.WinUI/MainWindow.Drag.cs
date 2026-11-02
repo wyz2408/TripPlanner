@@ -1,3 +1,4 @@
+﻿using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -33,6 +34,25 @@ public sealed partial class MainWindow
     double scrollVelocity;
     const double EdgeZone = 56, MaxScrollSpeed = 900; // DIP and DIP per second
     public bool IsDragging => dragId != null;
+    // While a module is being dragged the system cursor is confined to the window, so the
+    // pointer cannot run off while the card is still in hand. Released on every way a drag ends.
+    [StructLayout(LayoutKind.Sequential)] struct NativeRect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct NativePoint { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool ClipCursor(ref NativeRect rect);
+    [DllImport("user32.dll", EntryPoint = "ClipCursor")] static extern bool UnclipCursor(nint none);
+    [DllImport("user32.dll")] static extern bool GetClientRect(nint hwnd, out NativeRect rect);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(nint hwnd, ref NativePoint point);
+    bool cursorConfined;
+    void ConfineCursor()
+    {
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        if (!GetClientRect(hwnd, out var client)) return;
+        var topLeft = new NativePoint { X = client.Left, Y = client.Top }; var bottomRight = new NativePoint { X = client.Right, Y = client.Bottom };
+        if (!ClientToScreen(hwnd, ref topLeft) || !ClientToScreen(hwnd, ref bottomRight)) return;
+        var area = new NativeRect { Left = topLeft.X, Top = topLeft.Y, Right = bottomRight.X, Bottom = bottomRight.Y };
+        cursorConfined = ClipCursor(ref area);
+    }
+    void ReleaseCursor() { if (!cursorConfined) return; cursorConfined = false; UnclipCursor(0); }
 #if DEBUG
     internal async Task VerifyStableDragPreview()
     {
@@ -85,6 +105,8 @@ public sealed partial class MainWindow
             previewOffsets.Remove(row.Id);
         };
         Root.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnDragWheel), true);
+        Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) return; CancelModuleDrag(); ReleaseCursor(); };
+        Closed += (_, _) => ReleaseCursor();
     }
     // Window-wide pointer handlers exist only while a drag is in progress, so ordinary mouse
     // movement anywhere in the window never crosses into managed code.
@@ -172,7 +194,7 @@ public sealed partial class MainWindow
                     dragBounds[row.Id] = (item.TransformToVisual(Root).TransformPoint(new Point()).Y, item.ActualHeight + 12);
                 }
             dragHeight = dragBounds.GetValueOrDefault(dragId!).Height;
-            HookDragFrames(); FadeSource();
+            HookDragFrames(); FadeSource(); ConfineCursor();
         }
         catch (Exception error) { Report("拖动未能开始：" + error.Message); CancelModuleDrag(); }
         finally { preparingDrag = false; }
@@ -353,7 +375,7 @@ public sealed partial class MainWindow
     void ClearDrag()
     {
         dragId = null; dragRevision++; wheelScrollTarget = null; pointerDirty = reorderDirty = false;
-        UnhookDragFrames(); DetachDragInput();
+        UnhookDragFrames(); DetachDragInput(); ReleaseCursor();
         if (dragScroll != null) { dragScroll.ViewChanged -= KeepDragViewport; dragScroll.ChangeView(null, dragScrollOffset, null, true); dragScroll = null; }
         DragLayer.Children.Clear(); dragGhost = null; preparingTask = null; dragCard = null;
         dragGrip?.ResetState(); dragGrip = null;
