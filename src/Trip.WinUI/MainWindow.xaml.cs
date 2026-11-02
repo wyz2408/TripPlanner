@@ -119,7 +119,10 @@ public sealed partial class MainWindow : Window
         if (parent is BookingBadge badge) badge.RefreshTheme(Root.ActualTheme);
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++) RefreshThemeSurfaces(VisualTreeHelper.GetChild(parent, i));
     }
-    public void UpdateTitleBar() { RefreshThemeSurfaces(Root); foreach (var row in ViewModel.Items) if (Modules.ContainerFromItem(row) is FrameworkElement container && Descendant<Grid>(container) is Grid grid) SizeModule(grid);  if (!AppWindowTitleBar.IsCustomizationSupported()) return; AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonForegroundColor = Root.ActualTheme == ElementTheme.Dark ? Colors.White : Colors.Black; }
+    // Theme the code-painted surfaces once per theme; closing a utility page used to walk the whole tree every time.
+    ElementTheme? surfacesTheme;
+    void RefreshThemeSurfacesIfChanged() { if (surfacesTheme == Root.ActualTheme) return; surfacesTheme = Root.ActualTheme; RefreshThemeSurfaces(Root); }
+    public void UpdateTitleBar() { surfacesTheme = Root.ActualTheme; RefreshThemeSurfaces(Root); foreach (var row in ViewModel.Items) if (Modules.ContainerFromItem(row) is FrameworkElement container && Descendant<Grid>(container) is Grid grid) SizeModule(grid);  if (!AppWindowTitleBar.IsCustomizationSupported()) return; AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonForegroundColor = Root.ActualTheme == ElementTheme.Dark ? Colors.White : Colors.Black; }
     async void OnAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action }) { if (action == "pdf" && ViewModel.Project != null) { OpenUtility(new PdfPage(ViewModel.Project.Copy(), ViewModel.Day?.S("id") ?? "", CloseUtility)); return; } if (action is "new" or "open") CloseUtility(); await ViewModel.Execute(action); } }
     int utilityRevision;
     public void OpenUtility(UIElement page) { utilityRevision++; if (UtilityHost.Content is IDisposable old) old.Dispose(); UtilityHost.Content = page; UtilityHost.Visibility = Visibility.Visible; EditorHost.Visibility = Visibility.Collapsed; Motion.Enter(page); }
@@ -130,7 +133,7 @@ public sealed partial class MainWindow : Window
         if (UtilityHost.Content is UIElement page) await Motion.Exit(page);
         if (revision != utilityRevision) return;
         if (UtilityHost.Content is IDisposable disposable) disposable.Dispose();
-        UtilityHost.Content = null; UtilityHost.Visibility = Visibility.Collapsed; EditorHost.Visibility = Visibility.Visible; RefreshThemeSurfaces(Root); Motion.Fade(EditorHost);
+        UtilityHost.Content = null; UtilityHost.Visibility = Visibility.Collapsed; EditorHost.Visibility = Visibility.Visible; RefreshThemeSurfacesIfChanged(); Motion.Fade(EditorHost);
     }
     int notesRevision;
     string notesDay = "";

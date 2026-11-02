@@ -95,17 +95,20 @@ public sealed class MainViewModel : ObservableObject
     void RefreshContent(bool refreshSummaries = true)
     {
         foreach (var day in Days) day.Active = day.Id == activeDay;
-        var nextItems = new List<ItemRow>(); if (Day != null) foreach (var (b, i) in Day.A("items").Objects().Select((b, i) => (b, i)))
+        // Resolve the day once; Day is a linear search and was evaluated once per module.
+        var current = Day; int count = current?.A("items").Count ?? 0;
+        var nextItems = new List<ItemRow>(count); if (current != null) foreach (var (b, i) in current.A("items").Objects().Select((b, i) => (b, i)))
             {
-                var id = b.S("id"); var row = new ItemRow { ContentKey = b.ToJsonString(), Id = id, Kind = b.S("type"), Title = Planner.Title(b), Type = Contract.Types[b.S("type")], Time = Planner.Schedule(b).Replace(" — ", "\n"), Facts = ModulePresentation.Facts(Project!, b), Legs = ModulePresentation.Legs(Project!, b), Details = Planner.Details(Project!, b), Booking = b.S("booking") is "pending" or "booked" ? Contract.Bookings[b.S("booking")] : "", CanUp = i > 0, CanDown = i < Day.A("items").Count - 1 };
+                var id = b.S("id"); var row = new ItemRow { ContentKey = b.ToJsonString(), Id = id, Kind = b.S("type"), Title = Planner.Title(b), Type = Contract.Types[b.S("type")], Time = Planner.Schedule(b).Replace(" — ", "\n"), Facts = ModulePresentation.Facts(Project!, b), Legs = ModulePresentation.Legs(Project!, b), Details = Planner.Details(Project!, b), Booking = b.S("booking") is "pending" or "booked" ? Contract.Bookings[b.S("booking")] : "", CanUp = i > 0, CanDown = i < count - 1 };
                 if (b.S("type") == "checklist") foreach (var (c, index) in b.A("checks").Objects().Select((c, i) => (c, i))) { var check = new CheckRow(c.S("text")) { Done = c.B("done"), Change = v => SetCheck(id, index, v) }; row.Checks.Add(check); }
                 nextItems.Add(row);
             }
         // Preserve existing containers during reorder; avoid clearing the list and replaying every animation.
-        foreach (var old in Items.Where(x => !nextItems.Any(n => n.Id == x.Id)).ToList()) Items.Remove(old);
+        var nextIds = nextItems.Select(n => n.Id).ToHashSet();
+        foreach (var old in Items.Where(x => !nextIds.Contains(x.Id)).ToList()) Items.Remove(old);
         for (int i = 0; i < nextItems.Count; i++)
         {
-            var row = nextItems[i]; int index = Items.ToList().FindIndex(x => x.Id == row.Id);
+            var row = nextItems[i]; int index = IndexOf(row.Id, i);
             if (index < 0) Items.Insert(i, row);
             else { if (index != i) Items.Move(index, i); if (Items[i].ContentKey != row.ContentKey || Items[i].Details != row.Details) Items[i].Update(row); else { Items[i].CanUp = row.CanUp; Items[i].CanDown = row.CanDown; } }
         }
@@ -114,6 +117,8 @@ public sealed class MainViewModel : ObservableObject
         // recalculated after mutations, imports or switching projects instead.
         if (refreshSummaries) { RefreshBookings(); RefreshBudget(); }
     }
+    // Rows before i are already in final order, so the match can only be at i or later.
+    int IndexOf(string id, int from) { for (int k = from; k < Items.Count; k++) if (Items[k].Id == id) return k; return -1; }
     void RefreshBookings() { Bookings.Clear(); if (Project == null) return; foreach (var (d, b) in Project.Entries().Where(x => x.Item.S("booking") is "pending" or "booked").Where(x => (filterType == "" || x.Item.S("type") == filterType) && (filterStatus == "" || x.Item.S("booking") == filterStatus))) Bookings.Add(new(b.S("id"), d.S("id"), d.S("date"), Contract.Types[b.S("type")], Planner.Title(b), Contract.Bookings[b.S("booking")], b.S("reservation"))); }
     void RefreshBudget()
     {

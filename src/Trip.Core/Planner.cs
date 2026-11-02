@@ -42,6 +42,7 @@ public static class Planner
     public static List<CostRow> Rows(JsonObject project)
     {
         var rows = new List<CostRow>();
+        var dates = project.A("days").Objects().ToDictionary(d => d.S("id"), d => d.S("date"));
         foreach (var (day, item) in project.Entries())
         {
             string category = Contract.Types[item.S("type")];
@@ -50,8 +51,8 @@ public static class Planner
             foreach (var (leg, index) in item.A("legs").Objects().Select((leg, index) => (leg, index)))
                 if (leg["cost"] is JsonObject fare)
                 {
-                    var departureDay = project.A("days").Objects().First(d => d.S("id") == leg.O("departure").S("dayId"));
-                    rows.Add(new(departureDay.S("date"), category, $"第 {index + 1} 程 · {leg.S("from")} → {leg.S("to")}", fare.S("currency"), CostTotal(fare)));
+                    var departureDate = dates[leg.O("departure").S("dayId")];
+                    rows.Add(new(departureDate, category, $"第 {index + 1} 程 · {leg.S("from")} → {leg.S("to")}", fare.S("currency"), CostTotal(fare)));
                 }
         }
         return rows;

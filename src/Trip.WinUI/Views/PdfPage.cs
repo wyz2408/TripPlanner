@@ -82,7 +82,7 @@ public sealed class PdfPage : Grid, IDisposable
         {
             if (disposed || ticket != revision || !ReferenceEquals(image.Tag, sheet)) return;
             using var page = source.GetPage(sheet.Index); using var stream = new InMemoryRandomAccessStream();
-            await page.RenderToStreamAsync(stream, new Windows.Data.Pdf.PdfPageRenderOptions { DestinationWidth = 1500 });
+            await page.RenderToStreamAsync(stream, new Windows.Data.Pdf.PdfPageRenderOptions { DestinationWidth = (uint)Math.Clamp(sheet.Width * (XamlRoot?.RasterizationScale ?? 1.5), 600, 2400) });
             var bitmap = new BitmapImage(); await bitmap.SetSourceAsync(stream);
             if (!disposed && ticket == revision && ReferenceEquals(image.Tag, sheet)) image.Source = bitmap;
         }
