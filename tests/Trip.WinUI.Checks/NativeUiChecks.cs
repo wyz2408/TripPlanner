@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -346,8 +346,17 @@ public static class NativeUiChecks
             if (itemDialog == null) throw new Exception("模块编辑窗口未打开");
             All<TextBox>(itemDialog).First().Text = "西湖";
             await SaveDialog(itemDialog);
-            if (guide.Step != 3) throw new Exception("保存模块后未完成引导");
-            Invoke(All<Button>(guide).First(b => b.Content as string == "完成"));
+            if (guide.Step != TutorialGuide.FirstTourStep) throw new Exception("保存模块后未进入功能介绍");
+            await Task.Delay(200); await Capture(root, output, "tutorial-tour-drag");
+            // Feature-tour steps ring their target but leave the whole window usable.
+            var tourSpot = All<TutorialSpotlight>(root).First();
+            if (tourSpot.IsHitTestVisible || VisualTreeHelper.FindElementsInHostCoordinates(shadePoint, root, false).OfType<Microsoft.UI.Xaml.Shapes.Path>().Any()) throw new Exception("功能介绍步骤仍遮挡窗口");
+            Button GuideButton(string text) => All<Button>(guide).First(b => b.Content as string == text && b.Visibility == Visibility.Visible);
+            Invoke(GuideButton("下一步")); Invoke(GuideButton("上一步"));
+            if (guide.Step != TutorialGuide.FirstTourStep) throw new Exception("功能介绍无法返回上一步");
+            while (guide.Step < TutorialGuide.LastStep) { Invoke(GuideButton("下一步")); await Task.Delay(60); }
+            await Task.Delay(150); await Capture(root, output, "tutorial-done");
+            Invoke(GuideButton("完成"));
             await Task.Delay(100);
             if (host.Content != null || All<TutorialGuide>(root).Any() || All<TutorialSpotlight>(root).Any()) throw new Exception("完成教程未返回行程或遮罩未清理");
             App.Main.CloseUtility(); await Task.Delay(250);

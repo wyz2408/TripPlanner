@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -13,9 +13,11 @@ public sealed class TutorialSpotlight : Canvas
     readonly Border ring = new() { IsHitTestVisible = false, BorderBrush = Palette.Get("TutorialHighlightBrush", ElementTheme.Light), BorderThickness = new Thickness(2) };
     readonly Polygon pointer = new() { IsHitTestVisible = false, Fill = Palette.Get("TutorialHighlightBrush", ElementTheme.Light) };
     public TutorialSpotlight() { Children.Add(shade); Children.Add(ring); Children.Add(pointer); }
-    public void Place(Rect target, double width, double height, double radius)
+    // Without the shade the canvas itself must not take input either, so the window stays fully usable.
+    public void SetBlocking(bool blocking) { shade.Visibility = blocking ? Visibility.Visible : Visibility.Collapsed; IsHitTestVisible = blocking; }
+    public void Place(Rect target, double width, double height, double radius, bool blocking = true)
     {
-        Visibility = Visibility.Visible;
+        Visibility = Visibility.Visible; SetBlocking(blocking);
         double r = Math.Min(radius, Math.Min(target.Width, target.Height) / 2);
         var geometry = new PathGeometry { FillRule = FillRule.EvenOdd };
         var outer = new PathFigure { StartPoint = new Point(0, 0), IsClosed = true };

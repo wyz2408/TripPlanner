@@ -95,7 +95,7 @@
               <Button Content="项目设置" Tag="settings" Click="OnAction" Height="36" />
               <Button Content="保存项目" Tag="save" Click="OnAction" Height="36" />
               <Button Content="另存为" Tag="save-as" Click="OnAction" Height="36" />
-              <Button Content="导出 PDF" Tag="pdf" Click="OnAction" Height="36" Style="{StaticResource AccentButtonStyle}" />
+              <Button x:Name="TutorialExport" Content="导出 PDF" Tag="pdf" Click="OnAction" Height="36" Style="{StaticResource AccentButtonStyle}" />
             </StackPanel>
           </Grid>
           <Grid Grid.Row="1" x:Name="PageHost" Background="{ThemeResource PageSurface}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="12" Padding="24,16,24,0">

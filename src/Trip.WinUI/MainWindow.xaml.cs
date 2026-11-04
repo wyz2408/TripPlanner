@@ -244,9 +244,11 @@ public sealed partial class MainWindow : Window
     {
         if (tutorialGuide == null || tutorialSpotlight == null) return;
         if (tutorialDialog != null) return;
+        // Saving rebuilds module cards, so a grip found earlier can be gone; look again (bounded by gripRetries).
+        if (tutorialGuide.Step == TutorialGuide.FirstTourStep && !(tutorialTarget is { } grip && OnScreen(grip)) && gripRetries < 20) { HighlightTutorial(TutorialGuide.FirstTourStep); return; }
         var button = tutorialTarget;
         if (button == null) { if (tutorialSpotlight.Visibility == Visibility.Collapsed) return; tutorialSpotlight.Visibility = Visibility.Collapsed; tutorialGuide.HorizontalAlignment = HorizontalAlignment.Center; tutorialGuide.VerticalAlignment = VerticalAlignment.Center; tutorialGuide.Margin = new Thickness(20); return; }
-        if (!button.IsLoaded || button.ActualWidth <= 0) return;
+        if (!(button.IsLoaded || OnScreen(button)) || button.ActualWidth <= 0) return;
         var point = button.TransformToVisual(Root).TransformPoint(new Windows.Foundation.Point());
         double x = Math.Clamp(point.X, 0, Root.ActualWidth), y = Math.Clamp(point.Y, 0, Root.ActualHeight);
         var rect = new Windows.Foundation.Rect(x, y, Math.Max(0, Math.Min(button.ActualWidth, Root.ActualWidth - x)), Math.Max(0, Math.Min(button.ActualHeight, Root.ActualHeight - y)));
@@ -263,10 +265,14 @@ public sealed partial class MainWindow : Window
         if (rect == lastTutorialRect && tutorialGuide.Margin == margin && tutorialSpotlight.Width == Root.ActualWidth && tutorialSpotlight.Height == Root.ActualHeight) return;
         lastTutorialRect = rect;
         tutorialSpotlight.Width = Root.ActualWidth; tutorialSpotlight.Height = Root.ActualHeight;
-        tutorialSpotlight.Place(rect, Root.ActualWidth, Root.ActualHeight, button.CornerRadius.TopLeft);
+        tutorialSpotlight.Place(rect, Root.ActualWidth, Root.ActualHeight, button.CornerRadius.TopLeft, tutorialBlocking);
         tutorialGuide.Width = cardWidth; tutorialGuide.HorizontalAlignment = HorizontalAlignment.Left; tutorialGuide.VerticalAlignment = VerticalAlignment.Top; tutorialGuide.Margin = margin;
     }
-    Button? tutorialTarget;
+    Control? tutorialTarget;
+    // ListView card content can report IsLoaded = false while shown, so judge it by being laid out in the tree.
+    static bool OnScreen(FrameworkElement element) => element.ActualWidth > 0 && element.XamlRoot != null && VisualTreeHelper.GetParent(element) != null;
+    bool tutorialBlocking;
+    int gripRetries;
     void HighlightTutorial(int step)
     {
         if (tutorialTarget != null)
@@ -274,7 +280,21 @@ public sealed partial class MainWindow : Window
             tutorialTarget.SizeChanged -= OnTutorialSizeChanged;
             tutorialTarget.Loaded -= OnTutorialTargetLoaded;
         }
-        tutorialTarget = step switch { 0 => TutorialNewProject, 1 => TutorialAddDay, 2 => TutorialAddItem, _ => null };
+        // Hands-on steps shade the rest of the window; feature-tour steps only ring the target and leave it usable.
+        tutorialBlocking = step < TutorialGuide.FirstTourStep;
+        tutorialSpotlight?.SetBlocking(tutorialBlocking);
+        tutorialTarget = step switch
+        {
+            0 => TutorialNewProject, 1 => TutorialAddDay, 2 => TutorialAddItem,
+            3 => (Control?)Descendant<DragGrip>(Modules, OnScreen), // cards also hold a zero-width grip for the hidden layout
+            4 => BudgetTab.Visibility == Visibility.Visible ? BudgetTab : BookingsTab,
+            5 => TutorialExport,
+            _ => null
+        };
+        // The module just saved may not have its card yet; look for its drag grip again after layout.
+        if (step == TutorialGuide.FirstTourStep && tutorialTarget == null && tutorialGuide != null && gripRetries++ < 20)
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { if (tutorialGuide?.Step == TutorialGuide.FirstTourStep && tutorialTarget == null) HighlightTutorial(step); });
+        if (step != TutorialGuide.FirstTourStep || tutorialTarget != null) gripRetries = 0;
         if (tutorialTarget != null)
         {
             tutorialTarget.SizeChanged += OnTutorialSizeChanged;

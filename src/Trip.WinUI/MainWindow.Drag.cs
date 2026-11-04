@@ -142,13 +142,13 @@ public sealed partial class MainWindow
         dragFramesHooked = false; autoScrolling = false;
         CompositionTarget.Rendering -= OnDragFrame;
     }
-    static T? Descendant<T>(DependencyObject root) where T : DependencyObject
+    static T? Descendant<T>(DependencyObject root, Func<T, bool>? accept = null) where T : DependencyObject
     {
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
         {
             var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T match) return match;
-            var nested = Descendant<T>(child); if (nested != null) return nested;
+            if (child is T match && (accept == null || accept(match))) return match;
+            var nested = Descendant(child, accept); if (nested != null) return nested;
         }
         return null;
     }
