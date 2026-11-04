@@ -237,6 +237,15 @@ public static class NativeUiChecks
                 if (!ReferenceEquals(selectedBackground, projectButton.Background)) throw new Exception("侧栏悬浮覆盖了选中状态");
             }
             results.Add("PASS 侧栏项目悬浮与选中状态独立");
+            // The sidebar sits on the transparent window backdrop, where in-app acrylic menus turn see-through.
+            var projectMenu = new MenuFlyout { ShouldConstrainToRootBounds = true }; projectMenu.Items.Add(new MenuFlyoutItem { Text = "打开" });
+            projectMenu.ShowAt(projectButtons[0]);
+            MenuFlyoutPresenter? menuPresenter = null;
+            for (int i = 0; i < 40 && menuPresenter?.Background == null; i++) { await Task.Delay(50); menuPresenter = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Select(p => Find<MenuFlyoutPresenter>(p.Child)).FirstOrDefault(p => p != null); }
+            bool menuOpaque = menuPresenter?.Background is SolidColorBrush { Color.A: 255 };
+            projectMenu.Hide(); await Task.Delay(100);
+            if (!menuOpaque) throw new Exception("侧栏右键菜单背景透明：" + (menuPresenter == null ? "未找到菜单" : menuPresenter.Background?.GetType().Name + " " + (menuPresenter.Background as SolidColorBrush)?.Color + " popups=" + VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Count));
+            results.Add("PASS 侧栏右键菜单背景不透明");
             vm.View = "budget"; await Task.Delay(150);
             var target = All<FrameworkElement>(root).First(e => !string.IsNullOrWhiteSpace(InstantTip.GetText(e)));
             InstantTip.ShowAt(target, new Windows.Foundation.Point(500, 300));
@@ -355,10 +364,15 @@ public static class NativeUiChecks
             Invoke(GuideButton("下一步")); Invoke(GuideButton("上一步"));
             if (guide.Step != TutorialGuide.FirstTourStep) throw new Exception("功能介绍无法返回上一步");
             while (guide.Step < TutorialGuide.LastStep) { Invoke(GuideButton("下一步")); await Task.Delay(60); }
-            await Task.Delay(150); await Capture(root, output, "tutorial-done");
-            Invoke(GuideButton("完成"));
-            await Task.Delay(100);
-            if (host.Content != null || All<TutorialGuide>(root).Any() || All<TutorialSpotlight>(root).Any()) throw new Exception("完成教程未返回行程或遮罩未清理");
+            Invoke(GuideButton("下一步"));
+            await Task.Delay(300);
+            var summary = All<TutorialWelcome>(root).FirstOrDefault() ?? throw new Exception("教程结束未显示总结界面");
+            if (summary.Background is not AcrylicBrush) throw new Exception("总结背景未使用模糊材质");
+            if (All<TutorialGuide>(root).Any() || All<TutorialSpotlight>(root).Any()) throw new Exception("总结界面出现后引导或遮罩未清理");
+            await Capture(root, output, "tutorial-done");
+            Invoke(All<Button>(summary).First(b => b.Content as string == "开始规划"));
+            await Task.Delay(400);
+            if (host.Content != null || All<TutorialWelcome>(root).Any()) throw new Exception("完成教程未返回行程");
             App.Main.CloseUtility(); await Task.Delay(250);
             await vm.OpenPath(Path.Combine(output, "sample.trip"));
             var firstRunPath = Path.Combine(output, "first-run-" + Guid.NewGuid().ToString("N"));

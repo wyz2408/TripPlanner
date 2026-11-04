@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Collections.Specialized;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -11,12 +11,13 @@ namespace Trip.WinUI.Views;
 
 // A non-modal guide: users work in their real project while progress follows saved changes.
 // The first three steps are hands-on (each completes when the change is saved); the rest point
-// out features in place without blocking the window, and can be stepped back and forth.
+// out features in place without blocking the window, and can be stepped back and forth. The last of
+// the TotalSteps is the full-window summary card the host shows when the tour completes.
 public sealed class TutorialGuide : Grid, IDisposable
 {
-    public const int FirstTourStep = 3, LastStep = 6;
+    public const int FirstTourStep = 3, LastStep = 5, TotalSteps = 7;
     readonly MainViewModel vm;
-    readonly Action finished;
+    readonly Action<bool> finished;
     readonly Action<int> highlight;
     readonly TextBlock heading = new() { FontSize = 17, FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap };
     readonly TextBlock detail = new() { TextWrapping = TextWrapping.Wrap, LineHeight = 22 };
@@ -32,7 +33,7 @@ public sealed class TutorialGuide : Grid, IDisposable
     int initialDays, initialItems;
     internal int Step { get; private set; }
 
-    public TutorialGuide(MainViewModel vm, Action finished, Action<int> highlight)
+    public TutorialGuide(MainViewModel vm, Action<bool> finished, Action<int> highlight)
     {
         this.vm = vm; this.finished = finished; this.highlight = highlight;
         initialProjects = vm.Projects.Select(project => project.Id).ToHashSet();
@@ -64,8 +65,8 @@ public sealed class TutorialGuide : Grid, IDisposable
         SetColumn(next, 3); actions.Children.Add(next);
         useCurrent.Click += (_, _) => { if (Step == 1) UseCurrentDay(); else BeginDay(); };
         back.Click += (_, _) => { if (Step > FirstTourStep) Go(Step - 1); };
-        next.Click += (_, _) => { if (Step >= LastStep) finished(); else if (Step >= FirstTourStep) Go(Step + 1); };
-        end.Click += (_, _) => finished();
+        next.Click += (_, _) => { if (Step >= LastStep) finished(true); else if (Step >= FirstTourStep) Go(Step + 1); };
+        end.Click += (_, _) => finished(false);
         content.Children.Add(actions); Children.Add(content);
         vm.PropertyChanged += OnChanged; vm.Items.CollectionChanged += OnItemsChanged;
         Render();
@@ -103,13 +104,13 @@ public sealed class TutorialGuide : Grid, IDisposable
     {
         dots.Children.Clear();
         var accent = Palette.Get("AccentEmphasisBrush", this); var pending = Palette.Get("AccentHairlineBrush", this);
-        for (int i = 0; i <= LastStep; i++)
+        for (int i = 0; i < TotalSteps; i++)
             dots.Children.Add(new Rectangle { Width = i == Step ? 16 : 6, Height = 6, RadiusX = 3, RadiusY = 3, Fill = i <= Step ? accent : pending });
     }
     void Render()
     {
         bool budget = vm.BudgetEnabled;
-        progress.Text = Step < FirstTourStep ? $"动手操作  ·  {Step + 1} / {LastStep + 1}" : Step < LastStep ? $"认识功能  ·  {Step + 1} / {LastStep + 1}" : "教程完成";
+        progress.Text = $"{(Step < FirstTourStep ? "动手操作" : "认识功能")}  ·  {Step + 1} / {TotalSteps}";
         (heading.Text, detail.Text, target.Text) = Step switch
         {
             0 => ("创建旅行项目", "一个项目保存一次旅行的全部安排。点击“新建项目”，填写名称后保存，其他选项可以先保持默认。", "① 点击高亮的“新建项目”"),
@@ -119,15 +120,12 @@ public sealed class TutorialGuide : Grid, IDisposable
             4 => (budget ? "预算与预订" : "预订清单",
                   budget ? "顶部标签可切换页面：“预算”按分类和日期汇总费用，“预订”集中列出需要预约或购票的项目。" : "顶部的“预订”标签集中列出需要预约或购票的项目，方便逐一确认。",
                   "可以点击标签看看，再回来继续"),
-            5 => ("导出与分享", "规划完成后点击“导出 PDF”，可以生成行程单等文档。所有修改都会自动保存，按 Ctrl+Z 可撤销。", "随时点击高亮的“导出 PDF”"),
-            _ => ("一切就绪", "你已经掌握了基础操作：项目、行程日、模块、排序和导出。之后可以在“设置”中重新打开本教程。", "✓ 已完成全部引导")
+            _ => ("导出与分享", "规划完成后点击“导出 PDF”，可以生成行程单等文档。所有修改都会自动保存，按 Ctrl+Z 可撤销。", "随时点击高亮的“导出 PDF”"),
         };
         useCurrent.Visibility = Step == 0 && vm.HasProject || Step == 1 && vm.HasDay ? Visibility.Visible : Visibility.Collapsed;
         useCurrent.Content = Step == 1 ? "使用当前行程日" : "使用当前项目";
         back.Visibility = Step > FirstTourStep ? Visibility.Visible : Visibility.Collapsed;
         next.Visibility = Step >= FirstTourStep ? Visibility.Visible : Visibility.Collapsed;
-        next.Content = Step >= LastStep ? "完成" : "下一步";
-        end.Visibility = Step >= LastStep ? Visibility.Collapsed : Visibility.Visible;
         RenderDots();
         highlight(Step);
         Motion.Fade(this, .85f);

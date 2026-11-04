@@ -330,13 +330,17 @@ public sealed partial class MainWindow : Window
     {
         ViewModel.SidebarVisible = true;
         tutorialSpotlight = new TutorialSpotlight(); Grid.SetRowSpan(tutorialSpotlight, 2); Root.Children.Add(tutorialSpotlight);
-        var guide = new TutorialGuide(ViewModel, () =>
+        var guide = new TutorialGuide(ViewModel, completed =>
         {
             StopTutorialTracking();
             if (tutorialSpotlight != null) { Root.Children.Remove(tutorialSpotlight); tutorialSpotlight = null; }
             if (tutorialGuide != null) { Root.Children.Remove(tutorialGuide); tutorialGuide.Dispose(); tutorialGuide = null; }
             HighlightTutorial(-1);
-            finished();
+            if (!completed) { finished(); return; }
+            // Close with the same full-window card the tutorial opened with.
+            var summary = TutorialWelcome.Finish(() => { RemoveWelcome(); finished(); });
+            tutorialWelcome = summary;
+            Grid.SetRowSpan(summary, 2); Root.Children.Add(summary);
         }, HighlightTutorial);
         tutorialGuide = guide;
         Grid.SetRowSpan(guide, 2);

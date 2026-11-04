@@ -94,6 +94,9 @@
       <Style x:Key="MetricValueStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="28" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
       <!-- Cards nested inside the 12 px page surface use a smaller 8 px radius and the Fluent card stroke. -->
       <Style x:Key="PanelCardStyle" TargetType="Border"><Setter Property="Background" Value="{ThemeResource PanelSurface}" /><Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="8" /></Style>
+      <!-- In-app acrylic samples what lies behind the menu; over the transparent sidebar (window backdrop)
+           it renders see-through, so menus use the solid elevated surface instead. -->
+      <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}"><Setter Property="Background" Value="{ThemeResource ElevatedSurfaceBrush}" /></Style>
       <Style x:Key="DaySelectorStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
         <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="8"/>
       </Style>
