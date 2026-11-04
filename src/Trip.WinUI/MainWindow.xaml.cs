@@ -2,6 +2,7 @@
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -116,7 +117,17 @@ public sealed partial class MainWindow : Window
             }
         });
     }
-    void UpdateUi() { PaneContent.Width = ViewModel.SidebarVisible ? 236 : 56; Shell.IsPaneOpen = ViewModel.SidebarVisible; SidebarGlyph.Glyph = ViewModel.SidebarVisible ? "\uE76B" : "\uE700"; Title = ViewModel.Title + " · 旅行规划"; EmptyState.Visibility = ViewModel.HasProject ? Visibility.Collapsed : Visibility.Visible; ItineraryPage.Visibility = ViewModel.HasProject && ViewModel.View == "itinerary" ? Visibility.Visible : Visibility.Collapsed; BudgetPage.Visibility = ViewModel.HasProject && ViewModel.View == "budget" ? Visibility.Visible : Visibility.Collapsed; BookingsPage.Visibility = ViewModel.HasProject && ViewModel.View == "bookings" ? Visibility.Visible : Visibility.Collapsed; ItineraryTab.IsChecked = ViewModel.View == "itinerary"; BudgetTab.IsChecked = ViewModel.View == "budget"; BookingsTab.IsChecked = ViewModel.View == "bookings"; }
+    bool? sidebarShown;
+    void UpdateSidebarGlyph()
+    {
+        bool open = ViewModel.SidebarVisible;
+        if (sidebarShown == open) return;
+        bool animate = sidebarShown != null && Motion.Enabled; sidebarShown = open;
+        ToolTipService.SetToolTip(SidebarToggle, open ? "\u6536\u8D77\u4FA7\u680F" : "\u5C55\u5F00\u4FA7\u680F");
+        AutomationProperties.SetName(SidebarToggle, open ? "\u6536\u8D77\u4FA7\u680F" : "\u5C55\u5F00\u4FA7\u680F");
+        Motion.Swap(open ? SidebarExpandGlyph : SidebarCollapseGlyph, open ? SidebarCollapseGlyph : SidebarExpandGlyph, animate);
+    }
+    void UpdateUi() { PaneContent.Width = ViewModel.SidebarVisible ? 236 : 56; Shell.IsPaneOpen = ViewModel.SidebarVisible; UpdateSidebarGlyph(); Title = ViewModel.Title + " · 旅行规划"; EmptyState.Visibility = ViewModel.HasProject ? Visibility.Collapsed : Visibility.Visible; ItineraryPage.Visibility = ViewModel.HasProject && ViewModel.View == "itinerary" ? Visibility.Visible : Visibility.Collapsed; BudgetPage.Visibility = ViewModel.HasProject && ViewModel.View == "budget" ? Visibility.Visible : Visibility.Collapsed; BookingsPage.Visibility = ViewModel.HasProject && ViewModel.View == "bookings" ? Visibility.Visible : Visibility.Collapsed; ItineraryTab.IsChecked = ViewModel.View == "itinerary"; BudgetTab.IsChecked = ViewModel.View == "budget"; BookingsTab.IsChecked = ViewModel.View == "bookings"; }
     void RefreshThemeSurfaces(DependencyObject parent)
     {
         if (parent is BookingBadge badge) badge.RefreshTheme(Root.ActualTheme);

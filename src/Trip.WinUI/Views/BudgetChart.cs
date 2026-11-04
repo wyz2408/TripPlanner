@@ -17,6 +17,7 @@ public sealed class BudgetChart : Canvas
     public BudgetChart() { SizeChanged += (_, _) => QueueDraw(); ActualThemeChanged += (_, _) => QueueDraw(); Loaded += (_,_) => QueueDraw(); }
     static void Changed(DependencyObject o, DependencyPropertyChangedEventArgs e) { var chart = (BudgetChart)o; if (e.OldValue is INotifyCollectionChanged old) old.CollectionChanged -= chart.Changed; if (e.NewValue is INotifyCollectionChanged next) next.CollectionChanged += chart.Changed; chart.QueueDraw(); }
     bool pendingDraw;
+    const double MessageHeight = 180;
     (double Width, double Height, ElementTheme Theme, string Mode)? renderedSurface;
     BudgetGroup[] renderedRows = [];
     void Changed(object? sender, NotifyCollectionChangedEventArgs e)
@@ -58,18 +59,29 @@ public sealed class BudgetChart : Canvas
         Children.Clear();
         Ink = Palette.Get("ChartInkBrush", this);
         var hover = Palette.Get("ChartHoverBrush", this);
-        if (rows.Count == 0) { Label("暂无费用", 20, 80); return; }
-        if (rows.Any(r => r.Total == null)) { Label("补全汇率后显示图表", 20, 80); return; }
+        if (rows.Count == 0) { if (Mode == "Categories") Height = MessageHeight; Label("暂无费用", 20, 80); return; }
+        if (rows.Any(r => r.Total == null)) { if (Mode == "Categories") Height = MessageHeight; Label("补全汇率后显示图表", 20, 80); return; }
         double width = ActualWidth, height = ActualHeight;
 
         if (Mode == "Categories")
         {
-            double total = (double)rows.Sum(x => x.Total ?? 0); if (total <= 0) { Label("添加行程金额后显示费用占比", 20, 80); return; }
-            double radius = Math.Clamp(width * .16, 34, 74), cx = radius + 14, cy = 105, angle = -Math.PI / 2; foreach (var r in rows.Where(r => r.Total > 0)) { double sweep = (double)r.Total! / total * 2 * Math.PI; double end = angle + Math.Min(sweep, 2 * Math.PI - .0001); var path = new Microsoft.UI.Xaml.Shapes.Path { Stroke = Color(r.Color), StrokeThickness = 25 }; var geometry = new PathGeometry(); var figure = new PathFigure { StartPoint = new Point(cx + radius * Math.Cos(angle), cy + radius * Math.Sin(angle)), IsClosed = false }; figure.Segments.Add(new ArcSegment { Point = new Point(cx + radius * Math.Cos(end), cy + radius * Math.Sin(end)), Size = new Size(radius, radius), SweepDirection = SweepDirection.Clockwise, IsLargeArc = sweep > Math.PI }); geometry.Figures.Add(figure); path.Data = geometry; AttachHover(path, r); Children.Add(path); angle += sweep; }
-            Label("合计 · 人民币", cx - radius + 12, cy - 24, 10, (radius - 12) * 2); Label("¥ " + total.ToString("N0"), cx - radius + 10, cy - 3, 14, (radius - 10) * 2); for (int i = 0; i < rows.Count; i++) { var r = rows[i]; double y = 14 + i * 32; var dot = new Ellipse { Width = 8, Height = 8, Fill = Color(r.Color) }; SetLeft(dot, width * .47); SetTop(dot, y + 5); Children.Add(dot); Label($"{r.Label}", width * .47 + 15, y); Label($"RMB {r.Total:N2}", width - 108, y);
-                var legendHit = new Rectangle { Width = Math.Max(1, width * .53), Height = 32, Fill = Clear };
-                SetLeft(legendHit, width * .47 - 6); SetTop(legendHit, y - 6);
-                AttachHover(legendHit, r); Children.Add(legendHit); }
+            double total = (double)rows.Sum(x => x.Total ?? 0); if (total <= 0) { Height = MessageHeight; Label("添加行程金额后显示费用占比", 20, 80); return; }
+            // Ring centred on top, legend rows underneath; the chart grows to fit its rows instead of a fixed height.
+            const double ring = 25, row = 32;
+            double radius = Math.Clamp(width * .2, 56, 86), cx = width / 2, cy = radius + ring / 2 + 4, angle = -Math.PI / 2;
+            foreach (var r in rows.Where(r => r.Total > 0)) { double sweep = (double)r.Total! / total * 2 * Math.PI; double end = angle + Math.Min(sweep, 2 * Math.PI - .0001); var path = new Microsoft.UI.Xaml.Shapes.Path { Stroke = Color(r.Color), StrokeThickness = ring }; var geometry = new PathGeometry(); var figure = new PathFigure { StartPoint = new Point(cx + radius * Math.Cos(angle), cy + radius * Math.Sin(angle)), IsClosed = false }; figure.Segments.Add(new ArcSegment { Point = new Point(cx + radius * Math.Cos(end), cy + radius * Math.Sin(end)), Size = new Size(radius, radius), SweepDirection = SweepDirection.Clockwise, IsLargeArc = sweep > Math.PI }); geometry.Figures.Add(figure); path.Data = geometry; AttachHover(path, r); Children.Add(path); angle += sweep; }
+            Label("合计 · 人民币", cx - radius + 12, cy - 24, 10, (radius - 12) * 2); Label("¥ " + total.ToString("N0"), cx - radius + 10, cy - 3, 14, (radius - 10) * 2);
+            double top = cy + radius + ring / 2 + 20;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var r = rows[i]; double y = top + i * row;
+                var dot = new Ellipse { Width = 8, Height = 8, Fill = Color(r.Color) }; SetLeft(dot, 8); SetTop(dot, y + 12); Children.Add(dot);
+                Label(r.Label, 24, y + 6);
+                var amount = Label($"RMB {r.Total:N2}", width - 168, y + 6); amount.Width = 160; amount.TextAlignment = TextAlignment.Right;
+                var legendHit = new Rectangle { Width = Math.Max(1, width), Height = row, Fill = Clear }; SetTop(legendHit, y);
+                AttachHover(legendHit, r); Children.Add(legendHit);
+            }
+            Height = top + rows.Count * row;
             return;
         }
         double plotWidth = Math.Max(1, width - 65), plotHeight = height - 45, max = Math.Max(1, (double)rows.Max(r => r.Total ?? 0)), step = plotWidth / rows.Count; for (int i = 0; i <= 4; i++) { double y = 8 + plotHeight * i / 4; var line = new Line { X1 = 53, X2 = width - 6, Y1 = y, Y2 = y, Stroke = Ink, Opacity = .15 }; Children.Add(line); Label((max * (4 - i) / 4).ToString("N0"), 0, y - 6, 10); }

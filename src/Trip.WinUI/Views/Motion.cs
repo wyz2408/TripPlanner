@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
 using Windows.UI.ViewManagement;
@@ -45,6 +46,21 @@ public static class Motion
         animation.InsertKeyFrame(0, from); animation.InsertKeyFrame(1, 1);
         animation.Duration = TimeSpan.FromMilliseconds(180);
         visual.StartAnimation("Opacity", animation);
+    }
+    // Cross-fades two stacked icons with a slight scale, e.g. the two states of a toggle.
+    public static void Swap(UIElement from, UIElement to, bool animate)
+    {
+        from.Opacity = 1; to.Opacity = 1; // XAML opacity only hides the second icon before the first swap
+        var outgoing = ElementCompositionPreview.GetElementVisual(from); var incoming = ElementCompositionPreview.GetElementVisual(to);
+        foreach (var visual in new[] { outgoing, incoming }) { visual.StopAnimation("Opacity"); visual.StopAnimation("Scale"); }
+        if (!animate || !Settings.AnimationsEnabled) { outgoing.Opacity = 0; incoming.Opacity = 1; outgoing.Scale = incoming.Scale = Vector3.One; return; }
+        outgoing.CenterPoint = new Vector3(from.ActualSize / 2, 0); incoming.CenterPoint = new Vector3(to.ActualSize / 2, 0);
+        var compositor = outgoing.Compositor;
+        var decelerate = compositor.CreateCubicBezierEasingFunction(new Vector2(.1f, .9f), new Vector2(.2f, 1));
+        ScalarKeyFrameAnimation Fade(float to, int ms) { var a = compositor.CreateScalarKeyFrameAnimation(); a.InsertKeyFrame(1, to, decelerate); a.Duration = TimeSpan.FromMilliseconds(ms); return a; }
+        Vector3KeyFrameAnimation Scale(float from, float to, int ms) { var a = compositor.CreateVector3KeyFrameAnimation(); a.InsertKeyFrame(0, new Vector3(from, from, 1)); a.InsertKeyFrame(1, new Vector3(to, to, 1), decelerate); a.Duration = TimeSpan.FromMilliseconds(ms); return a; }
+        outgoing.StartAnimation("Opacity", Fade(0, 120)); outgoing.StartAnimation("Scale", Scale(1, .7f, 160));
+        incoming.StartAnimation("Opacity", Fade(1, 220)); incoming.StartAnimation("Scale", Scale(.7f, 1, 260));
     }
     public static void Reposition(UIElement element, double fromY)
     {
