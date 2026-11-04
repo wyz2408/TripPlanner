@@ -8,6 +8,7 @@ namespace Trip.Core;
 public static class Contract
 {
     public const string OldVersion = "该文件版本过旧，当前版本不支持打开。";
+    public const string NewerVersion = "该文件由更新版本的旅行规划创建，请升级软件后再打开。";
     public const int MaxBytes = 10 * 1024 * 1024;
     public static readonly Dictionary<string, string> Types = new() { ["activity"] = "景点与活动", ["transport"] = "交通", ["stay"] = "住宿", ["meal"] = "餐饮", ["note"] = "自由备注", ["checklist"] = "事项清单" };
     public static readonly Dictionary<string, string> Currencies = new() { ["CNY"] = "人民币", ["JPY"] = "日元", ["GBP"] = "英镑", ["USD"] = "美元", ["EUR"] = "欧元", ["HKD"] = "港币", ["NZD"] = "新西兰元" };
@@ -33,6 +34,7 @@ public static class Contract
         if (envelope["format"] is JsonValue f && f.TryGetValue<string>(out var format) && format == "trip-planner")
         {
             if (!envelope.ContainsKey("version") || envelope["version"] is JsonValue v && v.TryGetValue<decimal>(out var version) && version < 4) throw new InvalidDataException(OldVersion);
+            if (envelope["version"] is JsonValue newer && newer.TryGetValue<decimal>(out var newerVersion) && newerVersion > 4) throw new InvalidDataException(NewerVersion);
         }
         Require(envelope["format"]?.ToJsonString() == "\"trip-planner\"" && envelope["version"] is JsonValue versionValue && versionValue.TryGetValue<decimal>(out var numericVersion) && numericVersion == 4, "不支持此项目文件格式或版本。");
         Keys(envelope, "format", "version", "project"); Require(envelope["project"] is JsonObject); var p = envelope.O("project").Copy(); Validate(p); return p;
