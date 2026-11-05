@@ -12,7 +12,7 @@ internal static class Program
     {
         pdfOnly = args.Contains("--pdf-only");
         root = Path.GetFullPath(args.FirstOrDefault() ?? Directory.GetCurrentDirectory()); output = Path.Combine(root, "artifacts", "tests"); Directory.CreateDirectory(output);
-        try { Run().GetAwaiter().GetResult(); UiTests.Run(root, Test); } catch (Exception e) { Console.WriteLine("FATAL " + e); failed++; }
+        try { Run().GetAwaiter().GetResult(); if (!pdfOnly) FeatureTests.Run(Contract.Read(File.ReadAllText(Path.Combine(root, "reference", "handoff", "杭州三日示例.trip"))), output, Test, TestAsync).GetAwaiter().GetResult(); UiTests.Run(root, Test); } catch (Exception e) { Console.WriteLine("FATAL " + e); failed++; }
         Console.WriteLine($"RESULT: {passed} passed, {failed} failed"); return failed == 0 ? 0 : 1;
     }
     static void Check(bool value, string message = "断言失败") { if (!value) throw new Exception(message); }

@@ -39,7 +39,11 @@ public sealed class WorkspaceStore
     {
         this.dataRoot = Path.GetFullPath(dataRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TripPlanner.Native"));
         this.projectRoot = Path.GetFullPath(projectRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "旅行规划"));
+        Local = new LocalData(this.dataRoot);
     }
+    public LocalData Local { get; }
+    // History is a convenience copy: failing to write it must never fail the save itself.
+    async Task Remember(JsonObject project, string raw, string kind) { try { await Local.History.Record(project, raw, kind); } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { } }
     static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
     public static async Task AtomicWrite(string path, string raw)
     {
@@ -76,7 +80,7 @@ public sealed class WorkspaceStore
     public async Task PersistWorkspace() { await gate.WaitAsync(); try { await Persist(); } finally { gate.Release(); } }
     public async Task<JsonObject> Open(string path)
     {
-        await gate.WaitAsync(); try { Contract.Require(!blocked, "工作区损坏，请先修复工作区索引。"); path = Path.GetFullPath(path); var data = await ReadFile(path); var id = data.Project.S("id"); var old = State.Records.Find(r => r.Id == id); State.Records.RemoveAll(r => r.Id == id); State.Records.Add(new(id, path, old?.FolderId)); State.ActiveId = id; projects[id] = data.Project; fingerprints[id] = data.Hash; await Persist(); return data.Project.Copy(); } finally { gate.Release(); }
+        await gate.WaitAsync(); try { Contract.Require(!blocked, "工作区损坏，请先修复工作区索引。"); path = Path.GetFullPath(path); var data = await ReadFile(path); var id = data.Project.S("id"); var old = State.Records.Find(r => r.Id == id); State.Records.RemoveAll(r => r.Id == id); State.Records.Add(new(id, path, old?.FolderId)); State.ActiveId = id; projects[id] = data.Project; fingerprints[id] = data.Hash; await Persist(); await Remember(data.Project, Contract.Write(data.Project), "open"); return data.Project.Copy(); } finally { gate.Release(); }
     }
     public async Task Save(JsonObject project, string? folderId = null, string? saveAs = null, bool overwriteConfirmed = false)
     {
@@ -89,13 +93,14 @@ public sealed class WorkspaceStore
                 Contract.Require(File.Exists(target), "项目文件已移动或删除，请另存项目。"); Contract.Require(fingerprints.TryGetValue(id, out var hash) && Hash(await File.ReadAllBytesAsync(target)) == hash, "项目文件已被外部修改，请重新打开或另存项目。");
             }
             else if (File.Exists(target)) Contract.Require(overwriteConfirmed, "目标文件已存在，需要确认覆盖。");
-            await AtomicWrite(target, raw); projects[id] = snapshot; fingerprints[id] = Hash(Encoding.UTF8.GetBytes(raw)); State.Records.RemoveAll(r => r.Id == id); State.Records.Add(new(id, target, old?.FolderId ?? folderId)); State.ActiveId ??= id; await Persist();
+            await AtomicWrite(target, raw); projects[id] = snapshot; fingerprints[id] = Hash(Encoding.UTF8.GetBytes(raw)); State.Records.RemoveAll(r => r.Id == id); State.Records.Add(new(id, target, old?.FolderId ?? folderId)); State.ActiveId ??= id; await Persist(); await Remember(snapshot, raw, "auto");
         }
         finally { gate.Release(); }
     }
     public async Task Delete(string id, Action<string>? recycle = null)
     {
         await gate.WaitAsync(); try { var r = State.Records.First(x => x.Id == id); if (File.Exists(r.Path)) { if (recycle != null) recycle(r.Path); else FileSystem.DeleteFile(r.Path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); } State.Records.Remove(r); projects.Remove(id); fingerprints.Remove(id); if (State.ActiveId == id) State.ActiveId = State.Records.FirstOrDefault()?.Id; await Persist(); } finally { gate.Release(); }
+        await Local.DeleteProject(id);
     }
     public static string SafeName(string s) { foreach (var c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_'); s = s.TrimEnd(' ', '.'); return string.IsNullOrWhiteSpace(s) ? "旅行项目" : s[..Math.Min(70, s.Length)]; }
 }
