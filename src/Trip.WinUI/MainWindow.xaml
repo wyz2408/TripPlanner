@@ -113,6 +113,9 @@
                   <MenuFlyout Placement="BottomEdgeAlignedRight" ShouldConstrainToRootBounds="True">
                     <MenuFlyoutItem Text="版本历史" Tag="history" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE81C;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                     <MenuFlyoutItem Text="导出日历 (.ics)" Tag="ics" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="导出 .trip 文件（网页版可打开）" Tag="export-trip" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                    <MenuFlyoutItem Text="导出整合包（含附件与历史，仅 Windows 版）" Tag="export-package" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7B8;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                   </MenuFlyout>
                 </DropDownButton.Flyout>
               </DropDownButton>

@@ -8,6 +8,7 @@ using Trip.Storage;
 internal static class FeatureTests
 {
     static void Check(bool value, string message = "断言失败") { if (!value) throw new Exception(message); }
+    static async Task RejectAsync(Func<Task> action, string text) { try { await action(); } catch (InvalidDataException e) { Check(e.Message.Contains(text), e.Message); return; } throw new Exception("应该拒绝此操作"); }
     static void Reject(Action action, string? text = null) { try { action(); } catch (InvalidDataException e) { if (text != null) Check(e.Message.Contains(text), e.Message); return; } throw new Exception("应该拒绝此数据"); }
 
     public static async Task Run(JsonObject sample, string output, Action<string, Action> test, Func<string, Func<Task>, Task> testAsync)
@@ -24,44 +25,52 @@ internal static class FeatureTests
             Check(ProjectSearch.Fold("ＡＢＣ　１２") == "abc 12" && ProjectSearch.Find(projects, "ｈｚ").Count == 0, "全角字符应折叠为半角小写");
             Check(ProjectSearch.Find([sample], "核对").Any(h => h.Snippet.StartsWith("预约：")), "预约说明应生成摘要");
             Check(ProjectSearch.Find([sample], "2026-11-07").Any(h => h.Kind == SearchKind.Day), "应能按日期找到行程日");
-            var stay = sample.Entries().First(e => e.Item.S("type") == "stay").Item.S("id");
-            ProjectSearch.ExtraFields extra = (pid, iid) => iid == stay ? [("确认号", "HZ-88310")] : [];
-            var byCode = ProjectSearch.Find([sample], "hz-88310", null, extra);
-            Check(byCode.Count == 1 && byCode[0].ItemId == stay && byCode[0].Snippet == "确认号：HZ-88310", "应能按确认号找到模块（不区分大小写）");
+            var booked = sample.Copy(); var stay = booked.Entries().First(e => e.Item.S("type") == "stay").Item; stay.O("bookingInfo")["confirmation"] = "HZ-88310";
+            var byCode = ProjectSearch.Find([booked], "hz-88310");
+            Check(byCode.Count == 1 && byCode[0].ItemId == stay.S("id") && byCode[0].Snippet == "确认号：HZ-88310", "应能按确认号找到模块（不区分大小写）");
+            ProjectSearch.ExtraFields files = (pid, iid) => iid == stay.S("id") ? [("附件", "酒店确认单.pdf")] : [];
+            Check(ProjectSearch.Find([sample], "确认单", null, files).Single().ItemId == stay.S("id"), "应能按附件名找到模块");
             Check(ProjectSearch.Find([sample], "   ").Count == 0);
         });
 
-        test("日历导出：RFC 5545 结构、UTC 时间、折行与转义", () =>
+        test("日历导出：仅在全部模块有时间时导出，酒店行动各自独立", () =>
         {
             var now = new DateTime(2026, 11, 5, 8, 0, 0, DateTimeKind.Utc);
-            var calendar = CalendarExport.Write(sample, new(true, 30), now, id => "确认号：A,B;C");
+            Check(CalendarExport.Untimed(sample).Count == 5, "示例中应有 5 个模块没有具体时间：" + CalendarExport.Untimed(sample).Count);
+            // Give every untimed module a time, as the "fill in times" prompt asks the user to.
+            var timed = sample.Copy();
+            foreach (var (_, b) in CalendarExport.Untimed(timed))
+            {
+                if (b.S("type") == "transport") foreach (var l in b.A("legs").Objects()) { l["timing"] = J.Obj(new { mode = "time" }); l.O("departure")["time"] = "15:00"; l.O("arrival")["time"] = ""; }
+                else b["schedule"] = J.Obj(new { mode = "time", start = "14:00", end = "", endDayOffset = 0 });
+            }
+            Contract.Validate(timed); Check(CalendarExport.Untimed(timed).Count == 0);
+            var calendar = CalendarExport.Write(timed, new(true, 30), now);
             var text = calendar.Text;
             Check(calendar.Events == 15, "应有 3 个每日概览和 12 个模块事件，实际 " + calendar.Events);
             Check(text.StartsWith("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n") && text.EndsWith("END:VCALENDAR\r\n"), "日历头尾");
             Check(!text.Replace("\r\n", "").Contains('\n') && !text.Replace("\r\n", "").Contains('\r'), "只能使用 CRLF 换行");
             foreach (var line in text.Split("\r\n")) Check(Encoding.UTF8.GetByteCount(line) <= 75, "行超过 75 字节：" + line);
             var unfolded = text.Replace("\r\n ", "");
+            foreach (var (_, item) in timed.Entries()) Check(unfolded.Contains("UID:" + item.S("id")), "模块缺少日历事件：" + Planner.Title(item));
+            string Block(string summary) { int at = unfolded.IndexOf("SUMMARY:" + summary + "\r\n", StringComparison.Ordinal); Check(at > 0, "缺少事件：" + summary); int begin = unfolded.LastIndexOf("BEGIN:VEVENT", at, StringComparison.Ordinal); return unfolded[begin..unfolded.IndexOf("END:VEVENT", at, StringComparison.Ordinal)]; }
             Check(unfolded.Contains("DTSTART:20261107T003000Z") && unfolded.Contains("DTEND:20261107T011000Z"), "08:30 上海时间应为 00:30 UTC");
-            foreach (var (_, item) in sample.Entries()) Check(unfolded.Contains("UID:" + item.S("id")), "模块缺少日历事件：" + Planner.Title(item));
-            string Block(string summary) { int at = unfolded.IndexOf("SUMMARY:" + summary, StringComparison.Ordinal); Check(at > 0, "缺少事件：" + summary); int begin = unfolded.LastIndexOf("BEGIN:VEVENT", at, StringComparison.Ordinal); return unfolded[begin..unfolded.IndexOf("END:VEVENT", at, StringComparison.Ordinal)]; }
-            var hotel = Block("住宿 · 湖滨小院（2 晚）");
-            Check(hotel.Contains("DTSTART:20261106T030000Z") && hotel.Contains("DTEND:20261108T023000Z") && hotel.Contains("TRANSP:TRANSPARENT"), "酒店应从入住 11:00 持续到退房 10:30：" + hotel);
-            var back = Block("回酒店 · 湖滨小院"); Check(back.Contains("DTSTART:20261107T120000Z") && back.Contains("DTEND:20261107T130000Z"), "只有开始时间时按 1 小时显示");
-            var walk = Block("下午 · 西湖湖滨散步"); Check(walk.Contains("DTSTART;VALUE=DATE:20261106") && walk.Contains("DTEND;VALUE=DATE:20261107"), "时间段模块应为当天全天事件");
-            Check(Block("步行 · 凤起路站 → 湖滨小院（12 分钟）").Contains("VALUE=DATE:20261106"), "无具体时间的交通程也要导出");
+            var checkIn = Block("入住 · 湖滨小院"); Check(checkIn.Contains("DTSTART:20261106T030000Z") && checkIn.Contains("DTEND:20261106T040000Z"), "入住应为 11:00 的独立日程：" + checkIn);
+            var checkOut = Block("退房 · 湖滨小院"); Check(checkOut.Contains("DTSTART:20261108T023000Z") && checkOut.Contains("DTEND:20261108T033000Z"), "退房应为 10:30 的独立日程");
+            Check(Block("回酒店 · 湖滨小院").Contains("DTSTART:20261107T120000Z"), "回酒店为独立日程");
+            Check(!unfolded.Contains("住宿 · "), "不应再生成跨天住宿日程");
             Check(Block("返程准备").Contains("☐") || Block("返程准备").Contains("☑"), "清单事项写入描述");
-            Check(unfolded.Contains("DTSTART;VALUE=DATE:20261106") && unfolded.Contains("DTEND;VALUE=DATE:20261107"), "全天事件结束日期应为次日");
-            Check(unfolded.Contains("确认号：A\\,B\\;C"), "逗号和分号应转义");
-            Check(unfolded.Contains("TRIGGER:-PT30M") && unfolded.Contains("TRANSP:TRANSPARENT"), "提醒与全天不占用");
-            Check(unfolded.Split("BEGIN:VEVENT").Length - 1 == unfolded.Split("UID:").Length - 1, "每个事件都要有 UID");
-            var again = CalendarExport.Write(sample, new(true, 30), now.AddDays(1), id => "");
+            Check(unfolded.Contains("TRIGGER:-PT30M") && unfolded.Contains("DTSTART;VALUE=DATE:20261106") && unfolded.Contains("TRANSP:TRANSPARENT"), "提醒与每日概览");
+            var withInfo = timed.Copy(); withInfo.Entries().First(e => e.Item.S("type") == "stay").Item.O("bookingInfo")["confirmation"] = "A,B;C";
+            Check(CalendarExport.Write(withInfo, new(), now).Text.Replace("\r\n ", "").Contains("确认号：A\\,B\\;C"), "预订信息写入描述，逗号和分号应转义");
+            var again = CalendarExport.Write(timed, new(true, 30), now.AddDays(1));
             var uids = (string s) => s.Replace("\r\n ", "").Split("\r\n").Where(l => l.StartsWith("UID:")).ToList();
             Check(uids(text).SequenceEqual(uids(again.Text)), "重复导出的 UID 应保持不变");
-            Check(CalendarExport.Write(sample, new(false, 0), now).Events == 12 && !CalendarExport.Write(sample, new(false, 0), now).Text.Contains("VALARM"));
-            var empty = Planner.Create("空"); Check(CalendarExport.Write(empty, new(), now).Events == 0);
-            var b = new StringBuilder(); CalendarExport.Fold(b, "SUMMARY:" + new string('汉', 40)); Check(b.ToString().Split("\r\n").All(l => Encoding.UTF8.GetByteCount(l) <= 75), "中文折行不能截断字符");
+            var plain = CalendarExport.Write(timed, new(false, 0), now); Check(plain.Events == 12 && !plain.Text.Contains("VALARM"));
+            Check(CalendarExport.Write(sample, new(false, 0), now).Events == 6, "未定时模块不导出");
+            var b2 = new StringBuilder(); CalendarExport.Fold(b2, "SUMMARY:" + new string('汉', 40)); Check(b2.ToString().Split("\r\n").All(l => Encoding.UTF8.GetByteCount(l) <= 75), "中文折行不能截断字符");
             Check(CalendarExport.Local(new DateOnly(2026, 3, 8), "02:30", "America/New_York") == new DateTime(2026, 3, 8, 7, 30, 0), "夏令时跳过的时刻顺延");
-            Check(CalendarExport.Local(new DateOnly(2026, 11, 1), "01:30", "America/New_York") == new DateTime(2026, 11, 1, 5, 30, 0), "重复时刻取第一次");
+            Check(CalendarExport.Local(new DateOnly(2026, 11, 1), "01:30", "America/New_York") == new DateTime(2026, 11, 1, 5, 30, 0) && CalendarExport.Local(new DateOnly(2026, 11, 1), "01:30", "America/New_York").Kind == DateTimeKind.Utc, "重复时刻取第一次且为 UTC");
         });
 
         await testAsync("在线汇率：两个来源互补、换算与失败提示", async () =>
@@ -106,7 +115,22 @@ internal static class FeatureTests
             finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
         });
 
-        await testAsync("预订信息与附件：保存、复制、清理孤立文件", async () =>
+        test(".trip v5：预订信息字段、v4 升级与校验", () =>
+        {
+            Check(sample.Entries().Where(e => Contract.HasBooking(e.Item)).All(e => JsonNode.DeepEquals(e.Item["bookingInfo"], BookingInfo.Empty())), "v4 文件读取后应补齐空预订信息");
+            Check(sample.Entries().Where(e => !Contract.HasBooking(e.Item)).All(e => !e.Item.ContainsKey("bookingInfo")), "无需预订的模块不应有预订信息");
+            var p = sample.Copy(); var info = p.Entries().First(e => Contract.HasBooking(e.Item)).Item.O("bookingInfo");
+            info["provider"] = "携程"; info["link"] = "https://example.com/order"; info["deadline"] = "2026-11-01";
+            var raw = Contract.Write(p); Check(raw.Contains("\"version\": 5") && JsonNode.DeepEquals(Contract.Read(raw), p), "v5 往返无损");
+            info["link"] = "ftp://x"; Reject(() => Contract.Validate(p), "链接");
+            info["link"] = ""; info["deadline"] = "2026-02-30"; Reject(() => Contract.Validate(p), "截止");
+            info["deadline"] = ""; info["confirmation"] = new string('x', 101); Reject(() => Contract.Validate(p), "长度");
+            info["confirmation"] = ""; info.Remove("contact"); Reject(() => Contract.Validate(p));
+            var c = sample.Copy(); c.Entries().First(e => !Contract.HasBooking(e.Item)).Item["bookingInfo"] = BookingInfo.Empty(); Reject(() => Contract.Validate(c));
+            Check(BookingInfo.CheckLink("example.com/a") == "https://example.com/a"); Reject(() => BookingInfo.CheckDate("2026-13-01"), "YYYY-MM-DD");
+        });
+
+        await testAsync("附件：保存、复制、清理孤立文件与旧版本地数据", async () =>
         {
             var dir = Path.Combine(output, "extras-" + Guid.NewGuid().ToString("N"));
             try
@@ -115,22 +139,65 @@ internal static class FeatureTests
                 var p = sample.Copy(); string pid = p.S("id"); var item = p.Entries().First(e => e.Item.S("booking") == "booked").Item.S("id");
                 var source = Path.Combine(dir, "确认单.pdf"); Directory.CreateDirectory(dir); await File.WriteAllTextAsync(source, "%PDF-1.4 test");
                 var attachment = await local.Import(pid, source); var stray = await local.Import(pid, source);
-                Check(File.Exists(local.AttachmentPath(pid, attachment)) && attachment.Name == "确认单.pdf" && attachment.File.EndsWith(".pdf"));
-                var details = new BookingDetails { Provider = "携程", Confirmation = "HZ-88310", Deadline = "2026-11-01", Link = BookingDetails.CheckLink("example.com/order"), Attachments = [attachment] };
-                await local.SaveBooking(pid, item, details);
-                Check(local.Booking(pid, item)!.Link == "https://example.com/order" && details.Summary(new DateOnly(2026, 11, 2), true).Contains("（已过期）"));
-                var reread = new LocalData(dir); Check(reread.Booking(pid, item)!.Confirmation == "HZ-88310" && reread.Booking(pid, item)!.Attachments.Single().Name == "确认单.pdf", "重新读取本地预订信息");
+                Check(File.Exists(local.AttachmentPath(pid, attachment)) && attachment.Name == "确认单.pdf" && attachment.File.EndsWith(".pdf") && attachment.Size == 13);
+                await local.SaveAttachments(pid, item, [attachment]);
+                Check(new LocalData(dir).Attachments(pid, item).Single().Name == "确认单.pdf", "重新读取本地附件记录");
                 var copy = Planner.Duplicate(p); var map = p.Entries().Zip(copy.Entries()).ToDictionary(x => x.First.Item.S("id"), x => x.Second.Item.S("id"));
-                await local.CopyBookings(pid, copy.S("id"), map);
-                var copied = local.Booking(copy.S("id"), map[item])!; Check(copied.Confirmation == "HZ-88310" && copied.Attachments[0].File != attachment.File && File.Exists(local.AttachmentPath(copy.S("id"), copied.Attachments[0])), "复制项目时复制附件文件");
+                await local.CopyAttachments(pid, copy.S("id"), map);
+                var copied = local.Attachments(copy.S("id"), map[item]).Single(); Check(copied.File != attachment.File && File.Exists(local.AttachmentPath(copy.S("id"), copied)), "复制项目时复制附件文件");
                 await local.Prune(p); Check(!File.Exists(local.AttachmentPath(pid, stray)) && File.Exists(local.AttachmentPath(pid, attachment)), "未保存的导入文件应被清理");
                 var trimmed = p.Copy(); var e = trimmed.Entries().First(x => x.Item.S("id") == item); e.Day.A("items").Remove(e.Item);
-                await local.Prune(trimmed); Check(local.Booking(pid, item) == null && !File.Exists(local.AttachmentPath(pid, attachment)), "模块删除后清理其预订信息");
-                await local.SaveBooking(pid, item, new BookingDetails()); Check(local.Booking(pid, item) == null, "空信息不保存");
-                Reject(() => BookingDetails.CheckLink("ftp://x"), "网址"); Reject(() => BookingDetails.CheckDate("2026-02-30"), "YYYY-MM-DD");
-                Reject(() => new BookingDetails { Confirmation = new string('x', 101) }.Validate());
+                await local.Prune(trimmed); Check(local.Attachments(pid, item).Count == 0 && !File.Exists(local.AttachmentPath(pid, attachment)), "模块删除后清理其附件");
+                await using (var big = new MemoryStream(new byte[BookingInfo.MaxAttachmentBytes + 1])) { try { await local.Import(pid, big, "big.bin"); throw new Exception("超过 50 MB 应拒绝"); } catch (InvalidDataException) { } }
+                // Version 1 local data kept booking text; it must still load and offer that text for moving into the .trip.
+                var old = "otherproject"; Directory.CreateDirectory(local.Folder(old));
+                await File.WriteAllTextAsync(Path.Combine(local.Folder(old), "extras.json"), """{"format":"trip-planner-extras","version":1,"bookings":{"item1":{"provider":"携程","confirmation":"OLD-1","contact":"","link":"","deadline":"","attachments":[{"id":"a1","name":"单.pdf","file":"a1.pdf","size":3,"added":"2026-11-01T00:00:00Z"}]}}}""");
+                var reloaded = new LocalData(dir);
+                Check(reloaded.LegacyBookings(old)["item1"].Confirmation == "OLD-1" && reloaded.Attachments(old, "item1").Single().File == "a1.pdf", "旧版本地数据应可读取");
+                await reloaded.ClearLegacyBookings(old); Check(new LocalData(dir).LegacyBookings(old).Count == 0 && new LocalData(dir).Attachments(old, "item1").Count == 1, "迁移后清除旧文字并保留附件");
                 await File.WriteAllTextAsync(Path.Combine(local.Folder(pid), "extras.json"), "{broken"); var recovered = new LocalData(dir);
-                Check(recovered.Booking(pid, item) == null && Directory.GetFiles(local.Folder(pid), "extras.json.*.bad").Length == 1, "损坏的本地数据应另存为 .bad 而不是覆盖");
+                Check(recovered.Attachments(pid, item).Count == 0 && Directory.GetFiles(local.Folder(pid), "extras.json.*.bad").Length == 1, "损坏的本地数据应另存为 .bad 而不是覆盖");
+            }
+            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        });
+
+        await testAsync("整合包：导出、导入、附件与历史、重复导入为副本、损坏拒绝", async () =>
+        {
+            var dir = Path.Combine(output, "package-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var a = new WorkspaceStore(Path.Combine(dir, "a", "data"), Path.Combine(dir, "a", "projects"));
+                var p = sample.Copy(); var item = p.Entries().First(e => e.Item.S("booking") == "booked").Item; item.O("bookingInfo")["confirmation"] = "PKG-1";
+                await a.Save(p); p["notes"] = "第二版"; await a.Save(p);
+                var source = Path.Combine(dir, "票.pdf"); await File.WriteAllTextAsync(source, "ticket");
+                var file = await a.Local.Import(p.S("id"), source); await a.Local.SaveAttachments(p.S("id"), item.S("id"), [file]);
+                var package = Path.Combine(dir, "杭州.trippack"); await TripPackage.Export(p, a.Local, package);
+                using (var zip = System.IO.Compression.ZipFile.OpenRead(package))
+                    Check(zip.GetEntry("project.trip") != null && zip.GetEntry("manifest.json") != null && zip.GetEntry("attachments/" + file.File) != null && zip.GetEntry("history/index.json") != null, "整合包结构");
+
+                var b = new WorkspaceStore(Path.Combine(dir, "b", "data"), Path.Combine(dir, "b", "projects"));
+                var result = await b.ImportPackage(package);
+                Check(!result.Copied && result.Project.S("id") == p.S("id") && result.Attachments == 1 && result.History >= 1, $"导入结果 {result.Attachments}/{result.History}");
+                var imported = b.Local.Attachments(p.S("id"), item.S("id")).Single();
+                Check(File.ReadAllText(b.Local.AttachmentPath(p.S("id"), imported)) == "ticket" && imported.Name == "票.pdf", "附件内容应一致");
+                Check(b.State.Records.Single().Path.StartsWith(Path.Combine(dir, "b", "projects")) && b.Projects[p.S("id")].Entries().Any(e => e.Item["bookingInfo"]?["confirmation"]?.GetValue<string>() == "PKG-1"), "项目文件放入软件目录且保留预订信息");
+                Check((await b.Local.History.List(p.S("id"))).Count == result.History, "历史版本随整合包导入");
+
+                var again = await b.ImportPackage(package);
+                Check(again.Copied && again.Project.S("id") != p.S("id") && again.Attachments == 1 && b.State.Records.Count == 2, "重复导入应作为副本");
+                var copyItem = again.Project.Entries().First(e => e.Item["bookingInfo"]?["confirmation"]?.GetValue<string>() == "PKG-1").Item;
+                Check(b.Local.Attachments(again.Project.S("id"), copyItem.S("id")).Count == 1, "副本的附件按新 ID 关联");
+
+                var broken = Path.Combine(dir, "broken.trippack"); await File.WriteAllTextAsync(broken, "not a zip");
+                await RejectAsync(() => b.ImportPackage(broken), "损坏");
+                var foreign = Path.Combine(dir, "foreign.trippack");
+                using (var zip = System.IO.Compression.ZipFile.Open(foreign, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    using (var w = new StreamWriter(zip.CreateEntry("manifest.json").Open())) w.Write("""{"format":"other","version":1,"app":"x","created":"2026-11-01T00:00:00Z","projectId":"x","projectName":"x","attachments":[],"historyEntries":0}""");
+                    using (var w = new StreamWriter(zip.CreateEntry("../evil.txt").Open())) w.Write("x");
+                }
+                await RejectAsync(() => b.ImportPackage(foreign), "不是旅行规划整合包");
+                Check(!File.Exists(Path.Combine(dir, "b", "evil.txt")) && !File.Exists(Path.Combine(dir, "evil.txt")), "不得写出包外路径");
             }
             finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
         });
@@ -143,7 +210,8 @@ internal static class FeatureTests
                 string legacyData = Path.Combine(dir, "old-data"), legacyProjects = Path.Combine(dir, "old-projects"), elsewhere = Path.Combine(dir, "mine");
                 var old = new WorkspaceStore(legacyData, legacyProjects); var a = sample.Copy(); var b = Planner.Duplicate(sample);
                 await old.Save(a); await old.Save(b, saveAs: Path.Combine(elsewhere, "自选位置.trip")); await old.CompleteTutorial();
-                await old.Local.SaveBooking(a.S("id"), a.Entries().First().Item.S("id"), new BookingDetails { Confirmation = "MIG-1" });
+                var attachment = Path.Combine(dir, "单.pdf"); await File.WriteAllTextAsync(attachment, "x");
+                var item = a.Entries().First().Item.S("id"); await old.Local.SaveAttachments(a.S("id"), item, [await old.Local.Import(a.S("id"), attachment)]);
                 var recycled = new List<string>();
                 var store = new WorkspaceStore(Path.Combine(dir, "app", "data"), Path.Combine(dir, "app", "projects"));
                 var notice = store.MigrateLegacy(legacyData, legacyProjects, (path, folder) => recycled.Add(path));
@@ -153,7 +221,7 @@ internal static class FeatureTests
                 var moved = store.State.Records.First(r => r.Id == a.S("id")).Path;
                 Check(moved.StartsWith(Path.Combine(dir, "app", "projects")) && File.Exists(moved), "默认位置的项目应移到软件目录");
                 Check(store.State.Records.First(r => r.Id == b.S("id")).Path == Path.Combine(elsewhere, "自选位置.trip"), "用户自选位置的项目保持不动");
-                Check(store.Local.Booking(a.S("id"), a.Entries().First().Item.S("id"))?.Confirmation == "MIG-1", "本机预订信息应一起迁移");
+                var migrated = store.Local.Attachments(a.S("id"), item).Single(); Check(File.Exists(store.Local.AttachmentPath(a.S("id"), migrated)), "本机附件应一起迁移");
                 Check(recycled.Contains(legacyData) && recycled.Any(p => p.StartsWith(legacyProjects)), "旧文件迁移后移入回收站");
                 Check(store.MigrateLegacy(legacyData, legacyProjects, (_, _) => { }) == null, "已有新数据时不重复迁移");
             }

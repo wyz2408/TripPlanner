@@ -83,11 +83,11 @@ public sealed class FormViewModel : ObservableObject
     public FormSection Section(string title) { var s = new FormSection { Title = title }; Sections.Add(s); return s; }
     public void Run(Action action) { try { EnsureFields(); action(); Error = ""; } catch (Exception e) { Error = e.Message; } }
 }
-// Booking details being edited with a module. Details is a copy: nothing reaches local
-// storage unless the module form is saved; imported files not saved are pruned later.
-public sealed class BookingDraft(BookingDetails details, Func<Task<Attachment?>> add, Action<Attachment> open)
+// Attachments being edited with a module. The list is a copy: nothing reaches local storage
+// unless the module form is saved; imported files that are never saved are pruned later.
+public sealed class BookingDraft(IEnumerable<Attachment> attachments, Func<Task<Attachment?>> add, Action<Attachment> open)
 {
-    public BookingDetails Details { get; } = details;
+    public List<Attachment> Attachments { get; } = [.. attachments];
     public Func<Task<Attachment?>> Add { get; } = add;
     public Action<Attachment> Open { get; } = open;
 }
@@ -158,7 +158,7 @@ public static class Forms
             Select(cost, c, "basis", "计价方式", [new("person", "每人"), new("total", "合计")], () => { if (c.S("basis") == "total") c.Remove("count"); else c["count"] = p.Settings().A("participants").Count; Build(); });
             if (c.S("basis") == "person") Number(cost, c, "count", "计价人数（1–100）");
         }
-        void Normalize() { if (b.S("type") == "transport") { dayId = b.A("legs")[0]!.O("departure").S("dayId"); foreach (var l in b.A("legs").Objects()) { if (new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode"))) l["service"] = ""; if (l.O("timing").S("mode") != "time") { l.O("departure")["time"] = ""; l.O("arrival")["time"] = ""; } } } if (!Contract.HasBooking(b)) { b.Remove("booking"); b.Remove("reservation"); } if (!Contract.HasCost(b)) b.Remove("cost"); }
+        void Normalize() { if (b.S("type") == "transport") { dayId = b.A("legs")[0]!.O("departure").S("dayId"); foreach (var l in b.A("legs").Objects()) { if (new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode"))) l["service"] = ""; if (l.O("timing").S("mode") != "time") { l.O("departure")["time"] = ""; l.O("arrival")["time"] = ""; } } } if (!Contract.HasBooking(b)) { b.Remove("booking"); b.Remove("reservation"); b.Remove("bookingInfo"); } if (!Contract.HasCost(b)) b.Remove("cost"); }
         void Build()
         {
             f.Sections.Clear(); var type = b.S("type"); var s = f.Section(type == "transport" ? "" : Contract.Types[type]);
@@ -204,7 +204,7 @@ public static class Forms
                 {
                     Text(s, b, "place", "住宿地点"); var places = p.Entries().Where(x => x.Item.S("type") == "stay" && string.CompareOrdinal(x.Day.S("date"), p.A("days").Objects().First(d => d.S("id") == dayId).S("date")) <= 0).Reverse().Select(x => x.Item.S("place")).Concat(p.Settings().A("stayPlaces").Select(x => x!.GetValue<string>())).Distinct().ToList();
                     if (places.Count > 0) s.Fields.Add(new Field("已用住宿地点", "", v => { b["place"] = v; Build(); }, "Choice", Choices(places)));
-                    Select(s, b, "action", "行动", Choices(["入住", "退房", "回酒店"]), () => { if (Contract.HasBooking(b)) { b["booking"] ??= "unknown"; b["reservation"] ??= ""; if (!b.ContainsKey("cost")) b["cost"] = null; } else { b.Remove("booking"); b.Remove("reservation"); b.Remove("cost"); } Build(); });
+                    Select(s, b, "action", "行动", Choices(["入住", "退房", "回酒店"]), () => { if (Contract.HasBooking(b)) { b["booking"] ??= "unknown"; b["reservation"] ??= ""; b["bookingInfo"] ??= BookingInfo.Empty(); if (!b.ContainsKey("cost")) b["cost"] = null; } else { b.Remove("booking"); b.Remove("reservation"); b.Remove("bookingInfo"); b.Remove("cost"); } Build(); });
                 }
                 else { Text(s, b, "name", type == "meal" ? "餐厅 / 用餐安排" : type == "activity" ? "景点 / 活动名称" : "名称"); Text(s, b, "location", "地点", 500); }
                 if (type == "checklist") { var checks = b.A("checks"); f.Section("清单事项"); foreach (var check in checks.Objects().ToList()) { var row = new FormSection { InlineActions = true, CompactRow = true }; f.Sections.Add(row); row.Fields.Add(new Field("已完成", check.B("done"), v => check["done"] = v) { Kind = "Check", RowGroup = "check" }); Text(row, check, "text", "事项"); row.Fields.Last().RowGroup = "check"; row.Actions.Add(new("删除事项", () => f.Run(() => { checks.Remove(check); Build(); }))); } f.Section("").Actions.Add(new("添加事项", () => f.Run(() => { Contract.Require(checks.Count < 1000, "最多 1000 项。"); checks.Add(J.Obj(new { text = "", done = false })); Build(); }))); }
@@ -214,18 +214,16 @@ public static class Forms
             if (Contract.HasBooking(b))
             {
                 var book = f.Section("预订与预约"); Select(book, b, "booking", "预订状态", Choices(Contract.Bookings));
-                var d = booking?.Details;
-                if (d != null)
-                {
-                    book.Fields.Add(new Field("预订平台 / 商家", d.Provider, v => d.Provider = v.Trim(), hint: "如 携程、酒店官网", maxLength: 200));
-                    book.Fields.Add(new Field("确认号 / 订单号", d.Confirmation, v => d.Confirmation = v.Trim(), maxLength: 100));
-                    book.Fields.Add(new Field("联系方式", d.Contact, v => d.Contact = v.Trim(), hint: "电话或邮箱", maxLength: 200));
-                    book.Fields.Add(new Field("取消 / 付款截止", d.Deadline, v => d.Deadline = BookingDetails.CheckDate(v), hint: "YYYY-MM-DD，可留空", maxLength: 10));
-                    book.Fields.Add(new Field("预订链接", d.Link, v => d.Link = BookingDetails.CheckLink(v), hint: "https://…", maxLength: 1000));
-                }
+                var info = b["bookingInfo"] as JsonObject ?? (JsonObject)(b["bookingInfo"] = BookingInfo.Empty());
+                book.Fields.Add(new Field("预订平台 / 商家", info.S("provider"), v => info["provider"] = v.Trim(), hint: "如 携程、酒店官网", maxLength: 200));
+                book.Fields.Add(new Field("确认号 / 订单号", info.S("confirmation"), v => info["confirmation"] = v.Trim(), maxLength: 100));
+                book.Fields.Add(new Field("联系方式", info.S("contact"), v => info["contact"] = v.Trim(), hint: "电话或邮箱", maxLength: 200));
+                book.Fields.Add(new Field("取消 / 付款截止", info.S("deadline"), v => info["deadline"] = BookingInfo.CheckDate(v), hint: "YYYY-MM-DD，可留空", maxLength: 10));
+                book.Fields.Add(new Field("预订链接", info.S("link"), v => info["link"] = BookingInfo.CheckLink(v), hint: "https://…", maxLength: 1000));
                 Text(book, b, "reservation", "预约说明", 1000, "Multiline");
-                if (booking != null && d != null)
+                if (booking != null)
                 {
+                    var d = booking;
                     f.Section("附件");
                     foreach (var a in d.Attachments.ToList())
                     {
@@ -238,7 +236,7 @@ public static class Forms
                     {
                         try
                         {
-                            Contract.Require(d.Attachments.Count < BookingDetails.MaxAttachments, $"每个模块最多 {BookingDetails.MaxAttachments} 个附件。");
+                            Contract.Require(d.Attachments.Count < BookingInfo.MaxAttachments, $"每个模块最多 {BookingInfo.MaxAttachments} 个附件。");
                             if (await booking.Add() is { } added) { d.Attachments.Add(added); f.Error = ""; Build(); }
                         }
                         catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { f.Error = e.Message; }

@@ -742,8 +742,23 @@ public static class NativeUiChecks
 
             var more = (DropDownButton)root.FindName("MoreActions");
             var tags = ((MenuFlyout)more.Flyout).Items.OfType<MenuFlyoutItem>().Select(i => i.Tag as string).ToList();
-            if (!tags.SequenceEqual(["history", "ics"])) throw new Exception("更多菜单缺少版本历史或导出日历");
-            results.Add("PASS 更多菜单包含版本历史与日历导出");
+            if (!tags.SequenceEqual(["history", "ics", "export-trip", "export-package"])) throw new Exception("更多菜单缺少版本历史、日历或两种导出：" + string.Join(",", tags));
+            results.Add("PASS 更多菜单包含版本历史、日历导出、.trip 与整合包导出");
+
+            // Calendar export with untimed modules: prompt, then jump to and open the first one.
+            var firstUntimed = CalendarExport.Untimed(vm.Project!)[0];
+            var exporting = vm.Execute("ics");
+            Button? fill = null;
+            for (int i = 0; i < 40 && fill == null; i++) { await Task.Delay(50); fill = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).SelectMany(p => All<Button>(p.Child)).FirstOrDefault(b => b.Content as string == "填写时间"); }
+            if (fill == null) throw new Exception("有未填写时间的模块时没有提示");
+            ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(fill).GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+            await exporting;
+            PlannerDialog? timeDialog = null;
+            for (int i = 0; i < 40 && timeDialog == null; i++) { await Task.Delay(50); timeDialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Select(p => Find<PlannerDialog>(p.Child)).FirstOrDefault(d => d != null && Find<FormEditor>(d) != null); }
+            if (timeDialog == null || vm.SelectedItem != firstUntimed.Item.S("id") || vm.Day?.S("id") != firstUntimed.Day.S("id")) throw new Exception($"点击填写时间后未跳转并打开对应模块：dialog={timeDialog != null} selected={vm.SelectedItem == firstUntimed.Item.S("id")} day={vm.Day?.S("id") == firstUntimed.Day.S("id")} notice={vm.Notice} value=[{vm.SelectedItem}] want=[{firstUntimed.Item.S("id")}] items={string.Join(",", vm.Items.Select(r => r.Id[..4]))}");
+            await Capture(root, output, "features-fill-time");
+            timeDialog.Hide(); await Task.Delay(300);
+            results.Add("PASS 日历导出前检查时间，填写时间跳转并打开首个未填写模块");
 
             // Booking details through the real module dialog and save path.
             var booked = vm.Project!.Entries().First(e => e.Item.S("booking") == "booked" && e.Item.S("type") == "stay");
@@ -789,6 +804,19 @@ public static class NativeUiChecks
             await vm.Execute("undo"); if (vm.Items.Any(r => r.Id == victim)) throw new Exception("恢复不能撤销");
             await vm.Execute("redo");
             results.Add("PASS 版本历史列表、变化预览、恢复备份与撤销");
+
+            // Both export forms, then the package imports back as a copy with its attachment.
+            var exportDir = Path.Combine(output, "exports"); Directory.CreateDirectory(exportDir);
+            var attachmentSource = Path.Combine(exportDir, "确认单.txt"); await File.WriteAllTextAsync(attachmentSource, "ok");
+            var bookedId = vm.Project!.Entries().First(e => Contract.HasBooking(e.Item)).Item.S("id");
+            var store = vm.Store;
+            await store.Local.SaveAttachments(vm.Project!.S("id"), bookedId, [await store.Local.Import(vm.Project!.S("id"), attachmentSource)]);
+            var tripFile = Path.Combine(exportDir, "plain.trip"); await WorkspaceStore.AtomicWrite(tripFile, Contract.Write(vm.Project!));
+            if (!Contract.Write(Contract.Read(File.ReadAllText(tripFile))).Contains("\"version\": 5")) throw new Exception(".trip 导出格式错误");
+            var packFile = Path.Combine(exportDir, "bundle.trippack"); await TripPackage.Export(vm.Project!, store.Local, packFile);
+            int before = vm.Projects.Count; await vm.OpenPath(packFile); await Task.Delay(300);
+            if (vm.Projects.Count != before + 1 || !vm.Notice.Contains("1 个附件") || !vm.Notice.Contains("副本")) throw new Exception("整合包导入失败：" + vm.Notice);
+            results.Add("PASS 导出 .trip 与整合包，整合包导入为副本并带回附件");
         }
         catch (Exception e) { results.Add("FAIL " + e); }
         await File.WriteAllLinesAsync(Path.Combine(output, "features-results.txt"), results);

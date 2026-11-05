@@ -34,7 +34,7 @@ public sealed class SettingsPage : Grid
         body.Children.Add(Panel(tutorial));
         body.Children.Add(new TextBlock { Text = "关于", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Margin = new Thickness(0, 24, 0, 0) });
         var about = new StackPanel { Spacing = 20 };
-        foreach (var (label, value) in new[] { ("软件名称", "旅行规划"), ("软件版本", "1.0.0"), ("项目格式", ".trip v4") })
+        foreach (var (label, value) in new[] { ("软件名称", "旅行规划"), ("软件版本", "1.0.0"), ("项目格式", ".trip v5 · 整合包 .trippack") })
         {
             var row = new Grid { ColumnSpacing = 24 }; row.ColumnDefinitions.Add(new() { Width = new GridLength(100) }); row.ColumnDefinitions.Add(new());
             row.Children.Add(new TextBlock { Text = label, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });

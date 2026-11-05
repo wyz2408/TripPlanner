@@ -12,7 +12,7 @@ public static class Planner
     public static JsonObject Item(string type, JsonObject p, string dayId)
     {
         var b = J.Obj(new { id = J.Id(), type, notes = "" }); if (type == "transport") b["legs"] = new JsonArray(Leg(p, dayId)); else { b["schedule"] = J.Obj(new { mode = "none" }); if (type == "stay") { b["place"] = ""; b["action"] = "入住"; } else { b["name"] = ""; b["location"] = ""; if (type == "checklist") b["checks"] = new JsonArray(); } }
-        if (Contract.HasBooking(b)) { b["booking"] = "unknown"; b["reservation"] = ""; }
+        if (Contract.HasBooking(b)) { b["booking"] = "unknown"; b["reservation"] = ""; b["bookingInfo"] = BookingInfo.Empty(); }
         b["cost"] = null; return b;
     }
     public static string Title(JsonObject b) => b.S("type") == "stay" ? b.S("place") : b.S("type") == "transport" ? string.Join(" → ", b.A("legs").Objects().SelectMany(l => new[] { l.S("from"), l.S("to") }).Aggregate(new List<string>(), (a, s) => { if (a.LastOrDefault() != s) a.Add(s); return a; })) : b.S("name");
@@ -75,7 +75,7 @@ public static class Planner
                 lines.Add($"第{i + 1}程  {l.S("from")} → {l.S("to")}\n{string.Join(" · ", new[] { l.S("mode"), l.S("service"), l.S("seat"), time }.Where(x => x != ""))}");
             }
         else if (b.S("type") == "stay") lines.Add("行动：" + b.S("action")); else if (b.S("location") != "") lines.Add("地点：" + b.S("location"));
-        if (b.S("reservation") != "") lines.Add("预约说明：" + b.S("reservation")); if (costs && b["cost"] is JsonObject c) lines.Add($"金额：{c.S("currency")} {c.N("amount"):N2}" + (c.S("basis") == "person" ? $" / 人 × {c.I("count")}" : "")); if (notes && b.S("notes") != "") lines.Add("备注：" + b.S("notes")); return string.Join("\n", lines);
+        if (b.S("reservation") != "") lines.Add("预约说明：" + b.S("reservation")); foreach (var (label, text) in BookingInfo.Fields(b)) lines.Add(label + "：" + text); if (costs && b["cost"] is JsonObject c) lines.Add($"金额：{c.S("currency")} {c.N("amount"):N2}" + (c.S("basis") == "person" ? $" / 人 × {c.I("count")}" : "")); if (notes && b.S("notes") != "") lines.Add("备注：" + b.S("notes")); return string.Join("\n", lines);
     }
     public static JsonObject Duplicate(JsonObject p)
     {

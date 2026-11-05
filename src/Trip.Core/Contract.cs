@@ -10,6 +10,8 @@ public static class Contract
     public const string OldVersion = "该文件版本过旧，当前版本不支持打开。";
     public const string NewerVersion = "该文件由更新版本的旅行规划创建，请升级软件后再打开。";
     public const int MaxBytes = 10 * 1024 * 1024;
+    // v5 adds `bookingInfo` to bookable modules; v4 files are still read and upgraded on load.
+    public const int Version = 5;
     public static readonly Dictionary<string, string> Types = new() { ["activity"] = "景点与活动", ["transport"] = "交通", ["stay"] = "住宿", ["meal"] = "餐饮", ["note"] = "自由备注", ["checklist"] = "事项清单" };
     public static readonly Dictionary<string, string> Currencies = new() { ["CNY"] = "人民币", ["JPY"] = "日元", ["GBP"] = "英镑", ["USD"] = "美元", ["EUR"] = "欧元", ["HKD"] = "港币", ["NZD"] = "新西兰元" };
     public static readonly string[] Zones = ["Asia/Shanghai", "Asia/Tokyo", "Europe/London", "Europe/Paris", "Asia/Singapore", "America/New_York", "America/Los_Angeles", "Pacific/Auckland", "UTC"];
@@ -34,12 +36,21 @@ public static class Contract
         if (envelope["format"] is JsonValue f && f.TryGetValue<string>(out var format) && format == "trip-planner")
         {
             if (!envelope.ContainsKey("version") || envelope["version"] is JsonValue v && v.TryGetValue<decimal>(out var version) && version < 4) throw new InvalidDataException(OldVersion);
-            if (envelope["version"] is JsonValue newer && newer.TryGetValue<decimal>(out var newerVersion) && newerVersion > 4) throw new InvalidDataException(NewerVersion);
+            if (envelope["version"] is JsonValue newer && newer.TryGetValue<decimal>(out var newerVersion) && newerVersion > Version) throw new InvalidDataException(NewerVersion);
         }
-        Require(envelope["format"]?.ToJsonString() == "\"trip-planner\"" && envelope["version"] is JsonValue versionValue && versionValue.TryGetValue<decimal>(out var numericVersion) && numericVersion == 4, "不支持此项目文件格式或版本。");
-        Keys(envelope, "format", "version", "project"); Require(envelope["project"] is JsonObject); var p = envelope.O("project").Copy(); Validate(p); return p;
+        Require(envelope["format"]?.ToJsonString() == "\"trip-planner\"" && envelope["version"] is JsonValue versionValue && versionValue.TryGetValue<decimal>(out var numericVersion) && numericVersion is 4 or Version, "不支持此项目文件格式或版本。");
+        Keys(envelope, "format", "version", "project"); Require(envelope["project"] is JsonObject); var p = envelope.O("project").Copy();
+        if (envelope["version"]!.GetValue<decimal>() == 4) Upgrade(p);
+        Validate(p); return p;
     }
-    public static string Write(JsonObject p) { Validate(p); var raw = new JsonObject { ["format"] = "trip-planner", ["version"] = 4, ["project"] = p.DeepClone() }.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }); Require(Encoding.UTF8.GetByteCount(raw) <= MaxBytes, "项目文件超过 10 MiB。"); return raw; }
+    // v4 → v5: every bookable module gains an empty `bookingInfo`. Malformed input is left for Validate to reject.
+    public static void Upgrade(JsonObject p)
+    {
+        if (p["days"] is not JsonArray days) return;
+        foreach (var b in days.OfType<JsonObject>().SelectMany(d => d["items"] as JsonArray ?? []).OfType<JsonObject>())
+            if (b["type"] is JsonValue && b["booking"] != null && !b.ContainsKey("bookingInfo")) b["bookingInfo"] = BookingInfo.Empty();
+    }
+    public static string Write(JsonObject p) { Validate(p); var raw = new JsonObject { ["format"] = "trip-planner", ["version"] = Version, ["project"] = p.DeepClone() }.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }); Require(Encoding.UTF8.GetByteCount(raw) <= MaxBytes, "项目文件超过 10 MiB。"); return raw; }
     public static bool HasBooking(JsonObject b) => b.S("type") != "checklist" && (b.S("type") != "stay" || b.S("action") == "入住");
     public static bool HasCost(JsonObject b) => b.S("type") != "stay" || b.S("action") == "入住";
     public static Dictionary<string, string> CurrencyMap(JsonObject p) => Currencies.Concat(p.Money().O("customCurrencies").Select(x => new KeyValuePair<string, string>(x.Key, x.Value!.GetValue<string>()))).ToDictionary(x => x.Key, x => x.Value);
@@ -69,8 +80,8 @@ public static class Contract
             {
                 var type = b.S("type"); Require(Types.ContainsKey(type)); var fields = new List<string> { "id", "type", "notes" };
                 fields.AddRange(type == "transport" ? ["legs"] : type == "stay" ? ["place", "action", "schedule"] : type == "checklist" ? ["name", "location", "schedule", "checks"] : ["name", "location", "schedule"]);
-                if (HasBooking(b)) fields.AddRange(["booking", "reservation"]); if (HasCost(b)) fields.Add("cost"); Keys(b, fields.ToArray()); Claim(b["id"]); Text(b["notes"]);
-                if (HasBooking(b)) { Require(Bookings.ContainsKey(b.S("booking"))); Text(b["reservation"], 1000); }
+                if (HasBooking(b)) fields.AddRange(["booking", "reservation", "bookingInfo"]); if (HasCost(b)) fields.Add("cost"); Keys(b, fields.ToArray()); Claim(b["id"]); Text(b["notes"]);
+                if (HasBooking(b)) { Require(Bookings.ContainsKey(b.S("booking"))); Text(b["reservation"], 1000); var info = b["bookingInfo"]; Keys(info, BookingInfo.Keys); foreach (var key in BookingInfo.Keys) Text(info![key], 1000); BookingInfo.Validate(info!.AsObject()); }
                 if (HasCost(b) && b["cost"] is not null) ValidateCost(b.O("cost"), cs);
                 if (type != "transport")
                 {
@@ -103,9 +114,9 @@ public static class Contract
         if (point.S("time") == "") return null;
         var day = p.A("days").Objects().First(d => d.S("id") == point.S("dayId")); var local = DateTime.SpecifyKind(DateTime.ParseExact(day.S("date") + " " + point.S("time"), "yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Unspecified); var zone = TimeZoneInfo.FindSystemTimeZoneById(point.S("zone"));
         Require(!zone.IsInvalidTime(local), "该时刻因夏令时切换不存在，请调整时间。");
-        // v4 cannot encode a fold/UTC offset. Reject ambiguity instead of silently
+        // The format cannot encode a fold/UTC offset. Reject ambiguity instead of silently
         // choosing an instant that another client may interpret differently.
-        Require(!zone.IsAmbiguousTime(local), "该时刻处于夏令时重复时段，v4 无法区分，请选择明确的时刻。");
+        Require(!zone.IsAmbiguousTime(local), "该时刻处于夏令时重复时段，项目文件无法区分，请选择明确的时刻。");
         return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, zone));
     }
 }

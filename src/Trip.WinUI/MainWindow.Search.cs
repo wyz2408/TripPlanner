@@ -94,6 +94,8 @@ public sealed partial class MainWindow
     void FocusItem(string id) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
     {
         var row = ViewModel.Items.FirstOrDefault(r => r.Id == id); if (row == null) return;
+        // Select on the list itself: its two-way binding can push an empty selection while rows are realized.
+        Modules.SelectedItem = row; ViewModel.SelectedItem = id;
         Modules.ScrollIntoView(row, ScrollIntoViewAlignment.Leading); Modules.UpdateLayout();
         if (Modules.ContainerFromItem(row) is ListViewItem container) { container.Focus(FocusState.Programmatic); Motion.Fade(container, .25f); }
     });

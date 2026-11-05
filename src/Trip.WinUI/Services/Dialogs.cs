@@ -61,20 +61,20 @@ public sealed class Dialogs
         }
         await dialog.ShowAsync();
     }
-    public async Task<bool> Confirm(string title, string text)
+    public async Task<bool> Confirm(string title, string text, string primary = "确定")
     {
-        var d = new PlannerDialog { ConfirmOnRight = true, Title = title, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, PrimaryButtonText = "确定", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary, XamlRoot = NativeApp.Main.RootElement.XamlRoot, RequestedTheme = NativeApp.Main.RootElement.RequestedTheme }; return await d.ShowAsync() == ContentDialogResult.Primary;
+        var d = new PlannerDialog { ConfirmOnRight = true, Title = title, Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, PrimaryButtonText = primary, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary, XamlRoot = NativeApp.Main.RootElement.XamlRoot, RequestedTheme = NativeApp.Main.RootElement.RequestedTheme }; return await d.ShowAsync() == ContentDialogResult.Primary;
     }
     public void Error(string text) => NativeApp.Main.Report(text);
     public async Task<string?> OpenFile()
     {
-        var picker = new FileOpenPicker(); picker.FileTypeFilter.Add(".trip"); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSingleFileAsync())?.Path;
+        var picker = new FileOpenPicker(); picker.FileTypeFilter.Add(".trip"); picker.FileTypeFilter.Add("." + Trip.Storage.TripPackage.Extension); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSingleFileAsync())?.Path;
     }
     public async Task<string?> OpenAnyFile()
     {
         var picker = new FileOpenPicker(); picker.FileTypeFilter.Add("*"); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSingleFileAsync())?.Path;
     }
-    static string FileTypeName(string extension) => extension switch { "trip" => "旅行项目", "ics" => "iCalendar 日历", _ => "PDF 文档" };
+    static string FileTypeName(string extension) => extension switch { "trip" => "旅行项目", "ics" => "iCalendar 日历", "trippack" => "旅行整合包（Windows）", _ => "PDF 文档" };
     public async Task<string?> SaveFile(string name, string extension = "trip")
     {
         var picker = new FileSavePicker { SuggestedFileName = name, DefaultFileExtension = "." + extension }; picker.FileTypeChoices.Add(FileTypeName(extension), new List<string> { "." + extension }); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSaveFileAsync())?.Path;

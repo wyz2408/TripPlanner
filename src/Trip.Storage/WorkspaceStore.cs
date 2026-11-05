@@ -157,6 +157,35 @@ public sealed class WorkspaceStore
     {
         await gate.WaitAsync(); try { Contract.Require(!blocked, "工作区损坏，请先修复工作区索引。"); path = Path.GetFullPath(path); var data = await ReadFile(path); var id = data.Project.S("id"); var old = State.Records.Find(r => r.Id == id); State.Records.RemoveAll(r => r.Id == id); State.Records.Add(new(id, path, old?.FolderId)); State.ActiveId = id; projects[id] = data.Project; fingerprints[id] = data.Hash; await Persist(); await Remember(data.Project, Contract.Write(data.Project), "open"); return data.Project.Copy(); } finally { gate.Release(); }
     }
+    // Imports a Windows package: the project gets a new file in the projects folder, plus its attachments and
+    // history. A project already in this workspace is imported as a copy with new ids (attachments follow).
+    public async Task<PackageResult> ImportPackage(string path)
+    {
+        Contract.Require(!blocked, "工作区损坏，请先修复工作区索引。");
+        using var package = new TripPackage.Reader(path);
+        var source = package.Project; bool copied; JsonObject project; Dictionary<string, string> items;
+        await gate.WaitAsync(); try { copied = State.Records.Any(r => r.Id == source.S("id")) || projects.ContainsKey(source.S("id")); } finally { gate.Release(); }
+        if (copied) { project = Planner.Duplicate(source); items = source.Entries().Zip(project.Entries()).ToDictionary(x => x.First.Item.S("id"), x => x.Second.Item.S("id")); }
+        else { project = source.Copy(); items = project.Entries().ToDictionary(e => e.Item.S("id"), e => e.Item.S("id")); }
+        string pid = project.S("id"), name = SafeName(project.S("name")) + "-" + pid[..Math.Min(8, pid.Length)];
+        var target = Path.Combine(projectRoot, name + ".trip");
+        for (int n = 1; File.Exists(target); n++) target = Path.Combine(projectRoot, name + "-" + n + ".trip");
+        int attached = 0, history = 0;
+        if (!copied) { var entries = package.History(); await Local.History.Import(pid, entries); history = entries.Count; }
+        foreach (var group in package.Manifest.Attachments.Where(a => items.ContainsKey(a.ItemId)).GroupBy(a => items[a.ItemId]))
+        {
+            var files = new List<Attachment>();
+            foreach (var a in group.Take(BookingInfo.MaxAttachments))
+            {
+                await using var stream = package.OpenAttachment(a); if (stream == null) continue;
+                files.Add(await Local.Import(pid, stream, a.Name) with { Added = a.Added });
+            }
+            if (files.Count > 0) { await Local.SaveAttachments(pid, group.Key, files); attached += files.Count; }
+        }
+        await Save(project, saveAs: target);
+        await gate.WaitAsync(); try { State.ActiveId = pid; await Persist(); } finally { gate.Release(); }
+        return new(project.Copy(), attached, history, copied);
+    }
     public async Task Save(JsonObject project, string? folderId = null, string? saveAs = null, bool overwriteConfirmed = false)
     {
         var snapshot = project.Copy(); var raw = Contract.Write(snapshot); await gate.WaitAsync(); try
