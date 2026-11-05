@@ -34,7 +34,7 @@ public sealed partial class MainWindow : Window
             double scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
             presenter.PreferredMinimumWidth = Math.Min((int)(880 * scale), area.Width); presenter.PreferredMinimumHeight = Math.Min((int)(580 * scale), area.Height);
         } Root.ActualThemeChanged += (_, _) => UpdateTitleBar(); vm.PropertyChanged += OnChanged; Root.KeyDown += OnKey;
-        InitializeDragging(); Root.AllowDrop = true; Root.Drop += OnFiles; Root.DragOver += (_, e) => { if (e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = DataPackageOperation.Copy; }; UpdateUi();
+        InitializeDragging(); InitializeSearch(); Root.AllowDrop = true; Root.Drop += OnFiles; Root.DragOver += (_, e) => { if (e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = DataPackageOperation.Copy; }; UpdateUi();
         Closed += (_, _) => { StopTutorialTracking(); tutorialGuide?.Dispose(); };
         vm.Items.CollectionChanged += (_, e) =>
         {
@@ -136,7 +136,7 @@ public sealed partial class MainWindow : Window
     // Theme the code-painted surfaces once per theme; closing a utility page used to walk the whole tree every time.
     ElementTheme? surfacesTheme;
     void RefreshThemeSurfacesIfChanged() { if (surfacesTheme == Root.ActualTheme) return; surfacesTheme = Root.ActualTheme; RefreshThemeSurfaces(Root); }
-    public void UpdateTitleBar() { surfacesTheme = Root.ActualTheme; RefreshThemeSurfaces(Root); foreach (var row in ViewModel.Items) if (Modules.ContainerFromItem(row) is FrameworkElement container && Descendant<Grid>(container) is Grid grid) SizeModule(grid);  if (!AppWindowTitleBar.IsCustomizationSupported()) return; AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonForegroundColor = Root.ActualTheme == ElementTheme.Dark ? Colors.White : Colors.Black; }
+    public void UpdateTitleBar() { surfacesTheme = Root.ActualTheme; RefreshThemeSurfaces(Root); foreach (var row in ViewModel.Items) if (Modules.ContainerFromItem(row) is FrameworkElement container && Descendant<Grid>(container) is Grid grid) SizeModule(grid);  if (!AppWindowTitleBar.IsCustomizationSupported()) return; AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall; AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonForegroundColor = Root.ActualTheme == ElementTheme.Dark ? Colors.White : Colors.Black; }
     async void OnAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action }) { if (action == "pdf" && ViewModel.Project != null) { OpenUtility(new PdfPage(ViewModel.Project.Copy(), ViewModel.Day?.S("id") ?? "", CloseUtility)); return; } if (action is "new" or "open") CloseUtility(); await ViewModel.Execute(action); } }
     int utilityRevision;
     public void OpenUtility(UIElement page) { utilityRevision++; if (UtilityHost.Content is IDisposable old) old.Dispose(); UtilityHost.Content = page; UtilityHost.Visibility = Visibility.Visible; EditorHost.Visibility = Visibility.Collapsed; Motion.Enter(page); }
@@ -392,6 +392,7 @@ public sealed partial class MainWindow : Window
         if (tutorialWelcome != null) return;
         if (e.Key == VirtualKey.Escape && IsDragging) { CancelModuleDrag(); e.Handled = true; return; }
         bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down); bool shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (ctrl && e.Key is VirtualKey.F or VirtualKey.K) { e.Handled = true; FocusSearch(); return; }
         if (ctrl && e.Key == VirtualKey.S) { e.Handled = true; await ViewModel.Execute(shift ? "save-as" : "save"); return; }
         if (e.OriginalSource is TextBox or ComboBox) return; string? command = ctrl ? e.Key switch { VirtualKey.Z => shift ? "redo" : "undo", VirtualKey.Y => "redo", VirtualKey.O => "open", VirtualKey.N => "new", _ => null } : e.Key switch { VirtualKey.Delete => "item-delete", VirtualKey.Enter => "item-edit", _ => null }; if (command != null) { e.Handled = true; await ViewModel.Execute(command); }
     }

@@ -7,7 +7,7 @@
       <local:SelectedProjectBrush x:Key="ProjectBrush" />
     </Grid.Resources>
     <Grid.RowDefinitions>
-      <RowDefinition Height="36" />
+      <RowDefinition Height="48" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
     <Grid x:Name="TitleDrag" Padding="16,0,140,0">
@@ -15,6 +15,18 @@
         <Image x:Name="TitleIcon" Width="16" Height="16" VerticalAlignment="Center" />
         <TextBlock Text="旅行规划" FontSize="12" VerticalAlignment="Center" />
       </StackPanel>
+      <!-- Windows 11 apps put search in the title bar; its rectangle is made a pointer passthrough region in code. -->
+      <AutoSuggestBox x:Name="SearchBox" Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" QueryIcon="Find" UpdateTextOnSelect="False" PlaceholderText="搜索行程、地点、确认号（Ctrl+F）" AutomationProperties.Name="搜索全部项目" TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" KeyDown="OnSearchKeyDown">
+        <AutoSuggestBox.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Padding="0,6" Spacing="2">
+              <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding Context}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding Snippet}" FontSize="12" TextTrimming="CharacterEllipsis" Visibility="{Binding HasSnippet,Converter={StaticResource Visible}}" />
+            </StackPanel>
+          </DataTemplate>
+        </AutoSuggestBox.ItemTemplate>
+      </AutoSuggestBox>
     </Grid>
     <SplitView Grid.Row="1" x:Name="Shell" IsPaneOpen="{Binding SidebarVisible,Mode=TwoWay}" DisplayMode="CompactInline" CompactPaneLength="56" OpenPaneLength="236" PaneBackground="Transparent">
       <SplitView.Pane>
@@ -95,6 +107,14 @@
               <Button Content="项目设置" Tag="settings" Click="OnAction" Height="36" />
               <Button Content="保存项目" Tag="save" Click="OnAction" Height="36" />
               <Button Content="另存为" Tag="save-as" Click="OnAction" Height="36" />
+              <DropDownButton x:Name="MoreActions" Content="更多" Height="36" AutomationProperties.Name="更多操作">
+                <DropDownButton.Flyout>
+                  <MenuFlyout Placement="BottomEdgeAlignedRight" ShouldConstrainToRootBounds="True">
+                    <MenuFlyoutItem Text="版本历史" Tag="history" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE81C;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                    <MenuFlyoutItem Text="导出日历 (.ics)" Tag="ics" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                  </MenuFlyout>
+                </DropDownButton.Flyout>
+              </DropDownButton>
               <Button x:Name="TutorialExport" Content="导出 PDF" Tag="pdf" Click="OnAction" Height="36" Style="{StaticResource AccentButtonStyle}" />
             </StackPanel>
           </Grid>
@@ -382,7 +402,7 @@
                       <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="72"/></Grid.ColumnDefinitions>
                       <TextBlock Text="{Binding Date}" VerticalAlignment="Center"/>
                       <TextBlock Grid.Column="1" Text="{Binding Type}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                      <StackPanel Grid.Column="2" Spacing="5"><TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="Bold"/><TextBlock Text="{Binding Reservation}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
+                      <StackPanel Grid.Column="2" Spacing="5"><TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="Bold"/><TextBlock Text="{Binding Reservation}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Text="{Binding Details}" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Visibility="{Binding HasDetails,Converter={StaticResource Visible}}"/></StackPanel>
                       <Button Grid.Column="3" Content="{Binding Status}" Tag="booking-toggle" Click="OnBookingAction" VerticalAlignment="Center"/>
                       <Button Grid.Column="4" Content="编辑" Tag="item-edit" Click="OnBookingAction" VerticalAlignment="Center"/>
                     </Grid>

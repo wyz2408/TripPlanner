@@ -11,6 +11,7 @@ namespace Trip.WinUI.Views;
 public sealed class FormEditor : Grid, IDisposable
 {
     readonly FormViewModel model;
+    internal FormViewModel Model => model;
     readonly StackPanel sections = new() { Spacing = 20 };
     readonly InfoBar errors = new() { Severity = InfoBarSeverity.Error, IsClosable = false };
     readonly ScrollViewer scroll;

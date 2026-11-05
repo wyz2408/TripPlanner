@@ -37,6 +37,7 @@ public partial class App : Application
             else if (arguments.Contains("--interaction-only")) await Trip.WinUI.Checks.NativeUiChecks.RunInteractions(output);
             else if (arguments.Contains("--tutorial-only")) await Trip.WinUI.Checks.NativeUiChecks.RunTutorial(output);
             else if (arguments.Contains("--forms-only")) await Trip.WinUI.Checks.NativeUiChecks.RunForms(output);
+            else if (arguments.Contains("--features-only")) await Trip.WinUI.Checks.NativeUiChecks.RunFeatures(output);
             else await Trip.WinUI.Checks.NativeUiChecks.Run(output);
             if (!arguments.Contains("--hold")) Main.Close();
             else { Main.Title = "旅行规划 · 隔离验收"; Main.ViewModel.SidebarVisible = true; var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(Main.AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea; Main.AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(area.Width * .88), (int)(area.Height * .88))); }

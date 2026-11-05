@@ -49,7 +49,10 @@ public sealed class ItemRow : ObservableObject
         Notify(nameof(Title), title); Notify(nameof(Type), type); Notify(nameof(Kind), kind); Notify(nameof(IsTransport), kind); Notify(nameof(Time), time); Notify(nameof(Details), details); Notify(nameof(Booking), booking);
     }
 }
-public record BookingRow(string Id, string DayId, string Date, string Type, string Name, string Status, string Reservation);
+public record BookingRow(string Id, string DayId, string Date, string Type, string Name, string Status, string Reservation, string Details = "")
+{
+    public bool HasDetails => Details != "";
+}
 public record BudgetGroup(string Label, decimal? Total, string Original, string Color)
 {
     public string Renminbi => Total.HasValue ? $"RMB {Total:N2}" : "汇率待填写";

@@ -70,9 +70,14 @@ public sealed class Dialogs
     {
         var picker = new FileOpenPicker(); picker.FileTypeFilter.Add(".trip"); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSingleFileAsync())?.Path;
     }
+    public async Task<string?> OpenAnyFile()
+    {
+        var picker = new FileOpenPicker(); picker.FileTypeFilter.Add("*"); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSingleFileAsync())?.Path;
+    }
+    static string FileTypeName(string extension) => extension switch { "trip" => "旅行项目", "ics" => "iCalendar 日历", _ => "PDF 文档" };
     public async Task<string?> SaveFile(string name, string extension = "trip")
     {
-        var picker = new FileSavePicker { SuggestedFileName = name, DefaultFileExtension = "." + extension }; picker.FileTypeChoices.Add(extension == "trip" ? "旅行项目" : "PDF 文档", new List<string> { "." + extension }); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSaveFileAsync())?.Path;
+        var picker = new FileSavePicker { SuggestedFileName = name, DefaultFileExtension = "." + extension }; picker.FileTypeChoices.Add(FileTypeName(extension), new List<string> { "." + extension }); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSaveFileAsync())?.Path;
     }
 }
 public static class ThemeService

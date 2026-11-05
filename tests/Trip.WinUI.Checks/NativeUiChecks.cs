@@ -693,6 +693,80 @@ public static class NativeUiChecks
         catch (Exception e) { results.Add("FAIL " + e); }
         await File.WriteAllLinesAsync(Path.Combine(output, "native-results.txt"), results);
     }
+    // Search, booking details, the "more" menu and version history, driven without the mouse.
+    public static async Task RunFeatures(string output)
+    {
+        var results = new List<string>();
+        try
+        {
+            var main = App.Main; var root = main.RootElement; var vm = main.ViewModel;
+            for (int attempt = 0; root.XamlRoot == null && attempt < 30; attempt++) await Task.Delay(50);
+            var search = main.SearchField;
+            if (Grid.GetRow((FrameworkElement)VisualTreeHelper.GetParent(search)) != 0 || search.ActualWidth < 300) throw new Exception("搜索框不在标题栏");
+            var lastDay = vm.Days[^1].Id; vm.SelectedDay = vm.Days[0]; await Task.Delay(100);
+            search.Text = "上海虹桥"; main.RunSearch();
+            var hits = (search.ItemsSource as IEnumerable<SearchHit>)?.ToList() ?? throw new Exception("搜索没有结果列表");
+            if (hits.Count == 0 || hits[0].ItemId == "" || hits[0].DayId != lastDay) throw new Exception("搜索结果错误：" + string.Join("|", hits.Select(h => h.Title)));
+            await main.OpenSearchHit(hits[0]); await Task.Delay(300);
+            if (vm.Day?.S("id") != lastDay || vm.SelectedItem != hits[0].ItemId || search.Text != "") throw new Exception("选择结果后未跳转到对应行程日和模块");
+            search.Text = "不存在的关键词"; main.RunSearch();
+            if ((search.ItemsSource as IEnumerable<SearchHit>)?.Single().ProjectId != "") throw new Exception("无结果时未提示");
+            search.Text = ""; main.RunSearch();
+            results.Add("PASS 标题栏全局搜索、跳转与无结果提示");
+
+            var more = (DropDownButton)root.FindName("MoreActions");
+            var tags = ((MenuFlyout)more.Flyout).Items.OfType<MenuFlyoutItem>().Select(i => i.Tag as string).ToList();
+            if (!tags.SequenceEqual(["history", "ics"])) throw new Exception("更多菜单缺少版本历史或导出日历");
+            results.Add("PASS 更多菜单包含版本历史与日历导出");
+
+            // Booking details through the real module dialog and save path.
+            var booked = vm.Project!.Entries().First(e => e.Item.S("booking") == "booked" && e.Item.S("type") == "stay");
+            vm.SelectedDay = vm.Days.First(d => d.Id == booked.Day.S("id")); await Task.Delay(100);
+            await vm.Execute("item-edit|" + booked.Item.S("id"));
+            PlannerDialog? dialog = null;
+            for (int i = 0; i < 40 && dialog == null; i++) { await Task.Delay(50); dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Select(p => Find<PlannerDialog>(p.Child)).FirstOrDefault(d => d != null && Find<FormEditor>(d) != null); }
+            if (dialog == null) throw new Exception("模块编辑窗口未打开");
+            var editor = Find<FormEditor>(dialog)!; var form = editor.Model; await Task.Delay(250);
+            Field FieldOf(string label) => form.Sections.SelectMany(s => s.Fields).First(f => f.Label == label);
+            if (!All<Button>(editor).Any(b => b.Content as string == "添加附件")) throw new Exception("缺少添加附件按钮");
+            FieldOf("取消 / 付款截止").Value = "2026-13-01"; if (FieldOf("取消 / 付款截止").Error == "") throw new Exception("截止日期未校验");
+            FieldOf("取消 / 付款截止").Value = "2026-11-01";
+            FieldOf("确认号 / 订单号").Value = "HZ-88310"; FieldOf("预订平台 / 商家").Value = "携程"; FieldOf("预订链接").Value = "example.com/order";
+            await Capture(editor, output, "features-booking-form");
+            await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)form.SaveCommand).ExecuteAsync(null);
+            if (form.Error != "") throw new Exception("保存预订信息失败：" + form.Error);
+            dialog.Hide(); await Task.Delay(300);
+            var row = vm.Items.First(r => r.Id == booked.Item.S("id"));
+            if (!row.Facts.Any(f => f.Label == "预订" && f.Text.Contains("确认号 HZ-88310"))) throw new Exception("模块卡片未显示预订信息");
+            vm.View = "bookings"; await Task.Delay(200);
+            if (!vm.Bookings.Any(b => b.Id == booked.Item.S("id") && b.Details.Contains("携程"))) throw new Exception("预订列表未显示预订信息");
+            await Capture(root, output, "features-bookings");
+            if (vm.Search("hz-88310").FirstOrDefault()?.ItemId != booked.Item.S("id")) throw new Exception("确认号无法搜索");
+            vm.View = "itinerary"; results.Add("PASS 预订信息编辑、校验、卡片与预订列表显示、确认号搜索");
+
+            // History: delete a module, then restore the version opened at start.
+            var victim = vm.Items[0].Id;
+            await vm.Execute("item-delete|" + victim); await vm.Flush();
+            await vm.Execute("history"); await Task.Delay(400);
+            var host = (ContentControl)root.FindName("UtilityHost");
+            var page = host.Content as HistoryPage ?? throw new Exception("版本历史页面未打开");
+            for (int i = 0; i < 40 && page.Entries.Count < 2; i++) await Task.Delay(50);
+            if (page.Entries.Count < 2) throw new Exception("版本历史缺少打开时及修改后的版本：" + page.Entries.Count);
+            var opened = page.Entries.Last(e => e.Kind == "open");
+            ((ListView)All<ListView>(page).First()).SelectedIndex = page.Entries.ToList().IndexOf(opened); await Task.Delay(400);
+            if (!All<InfoBar>(page).Any(b => b.Message.Contains("新增 1 个模块"))) throw new Exception("版本预览未说明恢复后的变化");
+            await Capture(page, output, "features-history");
+            await vm.RestoreVersion(opened); main.CloseUtility(); await Task.Delay(300);
+            if (!vm.Items.Any(r => r.Id == victim)) throw new Exception("恢复版本后模块未回来");
+            await vm.Flush();
+            if (!(await vm.HistoryEntries()).Any(e => e.Kind == "restore")) throw new Exception("恢复前未保留备份");
+            await vm.Execute("undo"); if (vm.Items.Any(r => r.Id == victim)) throw new Exception("恢复不能撤销");
+            await vm.Execute("redo");
+            results.Add("PASS 版本历史列表、变化预览、恢复备份与撤销");
+        }
+        catch (Exception e) { results.Add("FAIL " + e); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "features-results.txt"), results);
+    }
     static T? Find<T>(DependencyObject item) where T : DependencyObject
     {
         if (item is T match) return match;
