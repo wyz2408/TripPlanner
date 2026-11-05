@@ -11,12 +11,13 @@
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
     <Grid x:Name="TitleDrag" Padding="16,0,140,0">
-      <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+      <StackPanel x:Name="TitleBrand" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" HorizontalAlignment="Left">
         <Image x:Name="TitleIcon" Width="16" Height="16" VerticalAlignment="Center" />
         <TextBlock Text="旅行规划" FontSize="12" VerticalAlignment="Center" />
       </StackPanel>
-      <!-- Windows 11 apps put search in the title bar; its rectangle is made a pointer passthrough region in code. -->
-      <AutoSuggestBox x:Name="SearchBox" Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" QueryIcon="Find" UpdateTextOnSelect="False" PlaceholderText="搜索行程、地点、确认号（Ctrl+F）" AutomationProperties.Name="搜索全部项目" TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" KeyDown="OnSearchKeyDown">
+      <!-- Windows 11 apps put search in the title bar; code centres it over the editing area (not the window)
+           and makes its rectangle a pointer passthrough region. -->
+      <AutoSuggestBox x:Name="SearchBox" Width="400" HorizontalAlignment="Left" VerticalAlignment="Center" QueryIcon="Find" UpdateTextOnSelect="False" PlaceholderText="搜索行程、地点、确认号（Ctrl+F）" AutomationProperties.Name="搜索全部项目" TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" KeyDown="OnSearchKeyDown">
         <AutoSuggestBox.ItemTemplate>
           <DataTemplate>
             <StackPanel Padding="0,6" Spacing="2">

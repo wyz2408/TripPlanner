@@ -35,11 +35,86 @@ public sealed class WorkspaceStore
     public Task BeginTutorial() => AtomicWrite(TutorialMarkerPath, "0");
     public Task CompleteTutorial() => AtomicWrite(TutorialMarkerPath, "1");
     static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    // Portable layout: everything lives beside the program in data\ (workspace, history, attachments,
+    // temporary previews) and projects\ (new .trip files). Earlier versions used the user profile.
+    public static string AppFolder => AppContext.BaseDirectory;
+    public static string LegacyDataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TripPlanner.Native");
+    public static string LegacyProjectRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "旅行规划");
+    static readonly Lazy<(string Data, string Projects, bool Portable)> Defaults = new(() =>
+    {
+        string data = Path.Combine(AppFolder, "data"), projects = Path.Combine(AppFolder, "projects");
+        try { Directory.CreateDirectory(data); var probe = Path.Combine(data, ".write-test"); File.WriteAllText(probe, ""); File.Delete(probe); return (data, projects, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (LegacyDataRoot, LegacyProjectRoot, false); }
+    });
+    public static string TempFolder => Path.Combine(Defaults.Value.Data, "temp");
+    public string? StartupNotice { get; }
     public WorkspaceStore(string? dataRoot = null, string? projectRoot = null)
     {
-        this.dataRoot = Path.GetFullPath(dataRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TripPlanner.Native"));
-        this.projectRoot = Path.GetFullPath(projectRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "旅行规划"));
+        bool defaults = dataRoot == null && projectRoot == null;
+        this.dataRoot = Path.GetFullPath(dataRoot ?? Defaults.Value.Data);
+        this.projectRoot = Path.GetFullPath(projectRoot ?? Defaults.Value.Projects);
         Local = new LocalData(this.dataRoot);
+        if (defaults) StartupNotice = Defaults.Value.Portable ? MigrateLegacy(LegacyDataRoot, LegacyProjectRoot) : "软件目录没有写入权限，数据暂时保存在 " + this.dataRoot + "。请把软件放到可写入的文件夹。";
+    }
+
+    // One-time move from the old per-user folders: the workspace index, local data and the project files
+    // that sat in the old default projects folder are copied and verified, then the originals are
+    // recycled. Projects the user keeps elsewhere stay where they are. Synchronous because it must
+    // finish before the first-run tutorial check.
+    public string? MigrateLegacy(string legacyData, string legacyProjects, Action<string, bool>? recycle = null)
+    {
+        recycle ??= Recycle;
+        var legacyIndex = Path.Combine(legacyData, "workspace.json");
+        if (File.Exists(IndexPath) || !File.Exists(legacyIndex)) return null;
+        Workspace state;
+        try { state = JsonSerializer.Deserialize<Workspace>(File.ReadAllText(legacyIndex), Options) ?? throw new InvalidDataException(); ValidateWorkspace(state); }
+        catch (Exception e) when (e is JsonException or InvalidDataException or IOException or NotSupportedException) { return "旧版数据无法读取，未迁移，原文件仍在 " + legacyData; }
+        var moved = new List<string>(); var records = new List<ProjectRecord>();
+        try
+        {
+            string oldRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(legacyProjects)) + Path.DirectorySeparatorChar;
+            foreach (var record in state.Records)
+            {
+                if (!record.Path.StartsWith(oldRoot, StringComparison.OrdinalIgnoreCase) || !File.Exists(record.Path)) { records.Add(record); continue; }
+                Directory.CreateDirectory(projectRoot);
+                var bytes = File.ReadAllBytes(record.Path); var target = Path.Combine(projectRoot, Path.GetFileName(record.Path));
+                for (int n = 1; File.Exists(target) && !File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes); n++) target = Path.Combine(projectRoot, Path.GetFileNameWithoutExtension(record.Path) + "-" + n + Path.GetExtension(record.Path));
+                if (!File.Exists(target)) File.Copy(record.Path, target);
+                Contract.Require(File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes), "项目文件复制校验失败。");
+                records.Add(record with { Path = target }); moved.Add(record.Path);
+            }
+            CopyFolder(Path.Combine(legacyData, "local"), Path.Combine(dataRoot, "local"));
+            var marker = Path.Combine(legacyData, "tutorial-completed"); if (File.Exists(marker) && !File.Exists(TutorialMarkerPath)) File.Copy(marker, TutorialMarkerPath);
+            state.Records = records; WriteNow(IndexPath, JsonSerializer.Serialize(state, Options));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            // Leave the originals untouched; the new index is only written after every copy succeeded.
+            return "迁移旧数据失败，原数据仍在 " + legacyData + "：" + e.Message;
+        }
+        foreach (var path in moved) recycle(path, false);
+        recycle(legacyData, true);
+        if (Directory.Exists(legacyProjects) && !Directory.EnumerateFileSystemEntries(legacyProjects).Any()) recycle(legacyProjects, true);
+        return $"数据已迁移到软件目录（{moved.Count} 个项目文件），原位置的旧文件已移入回收站。";
+    }
+    static void CopyFolder(string from, string to)
+    {
+        if (!Directory.Exists(from)) return;
+        foreach (var file in Directory.EnumerateFiles(from, "*", System.IO.SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(to, Path.GetRelativePath(from, file)); Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            if (!File.Exists(target)) File.Copy(file, target);
+        }
+    }
+    static void WriteNow(string path, string raw)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!); var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try { File.WriteAllText(temp, raw, new UTF8Encoding(false)); File.Move(temp, path, true); } finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+    static void Recycle(string path, bool folder)
+    {
+        try { if (folder) FileSystem.DeleteDirectory(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); else FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException) { }
     }
     public LocalData Local { get; }
     // History is a convenience copy: failing to write it must never fail the save itself.
@@ -61,7 +136,7 @@ public sealed class WorkspaceStore
     {
         await gate.WaitAsync(); try
         {
-            var notices = new List<string>(); if (!File.Exists(IndexPath)) return notices;
+            var notices = new List<string>(); if (StartupNotice != null) notices.Add(StartupNotice); if (!File.Exists(IndexPath)) return notices;
             try { State = JsonSerializer.Deserialize<Workspace>(await File.ReadAllTextAsync(IndexPath), Options) ?? throw new InvalidDataException(); ValidateWorkspace(State); }
             catch (Exception e) { blocked = true; throw new InvalidDataException("本机项目目录损坏，已停止自动保存。原文件保持不变。请先备份并修复工作区索引：" + IndexPath, e); }
             foreach (var record in State.Records) { try { var data = await ReadFile(record.Path); Contract.Require(data.Project.S("id") == record.Id, "项目标识与索引不一致。"); projects[record.Id] = data.Project; fingerprints[record.Id] = data.Hash; } catch (Exception e) { notices.Add(Path.GetFileName(record.Path) + "：" + e.Message); } }

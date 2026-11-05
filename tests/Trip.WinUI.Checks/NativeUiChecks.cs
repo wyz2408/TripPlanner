@@ -713,6 +713,32 @@ public static class NativeUiChecks
             if ((search.ItemsSource as IEnumerable<SearchHit>)?.Single().ProjectId != "") throw new Exception("无结果时未提示");
             search.Text = ""; main.RunSearch();
             results.Add("PASS 标题栏全局搜索、跳转与无结果提示");
+            var editorHost = (FrameworkElement)root.FindName("EditorHost");
+            foreach (bool open in new[] { true, false, true })
+            {
+                vm.SidebarVisible = open; await Task.Delay(450);
+                double boxCenter = search.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point()).X + search.ActualWidth / 2;
+                double areaCenter = editorHost.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point()).X + editorHost.ActualWidth / 2;
+                if (Math.Abs(boxCenter - areaCenter) > 2) throw new Exception($"搜索框未与编辑区域居中（侧栏{(open ? "展开" : "收起")}）：{boxCenter:0} / {areaCenter:0}");
+            }
+            await Capture(root, output, "features-search-aligned");
+            results.Add("PASS 搜索框随侧栏展开收起与编辑区域居中");
+
+            var draft = vm.Project!.Copy(); draft.Features()["multiCurrency"] = true;
+            var settings = Forms.Project(draft, _ => Task.CompletedTask, false, new RateUpdater(_ => Task.FromResult(new RateQuote([], "", "", [])), ""));
+            using (var settingsEditor = new FormEditor(settings))
+            {
+                var settingsDialog = new PlannerDialog { Title = "项目设置", Content = settingsEditor, CloseButtonText = "取消", XamlRoot = root.XamlRoot, RequestedTheme = root.RequestedTheme };
+                settingsDialog.Resources["ContentDialogMaxWidth"] = 760d; var settingsShowing = settingsDialog.ShowAsync(); await Task.Delay(400);
+                Grid RowOf(string label) => (Grid)VisualTreeHelper.GetParent(VisualTreeHelper.GetParent(All<TextBlock>(settingsEditor).First(t => t.Text == label)));
+                var budgetRow = RowOf("预算上限（人民币）"); var currencyRow = RowOf("默认币种");
+                if (budgetRow.ColumnDefinitions.Count != 1) throw new Exception("预算上限未独占一行");
+                if (currencyRow != RowOf("在线汇率") || currencyRow.ColumnDefinitions.Count != 2) throw new Exception("默认币种与在线汇率不在同一行");
+                if (RowOf("1 日元 JPY = 人民币") != RowOf("1 英镑 GBP = 人民币") || RowOf("1 美元 USD = 人民币") != RowOf("1 欧元 EUR = 人民币") || RowOf("1 港币 HKD = 人民币") != RowOf("1 新西兰元 NZD = 人民币")) throw new Exception("汇率未两两成行");
+                budgetRow.StartBringIntoView(); await Task.Delay(300); await Capture(settingsEditor, output, "features-settings");
+                settingsDialog.Hide(); await settingsShowing;
+            }
+            results.Add("PASS 项目设置：预算独占一行、币种与在线汇率同行、汇率两两成对");
 
             var more = (DropDownButton)root.FindName("MoreActions");
             var tags = ((MenuFlyout)more.Flyout).Items.OfType<MenuFlyoutItem>().Select(i => i.Tag as string).ToList();

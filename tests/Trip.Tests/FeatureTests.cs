@@ -36,12 +36,20 @@ internal static class FeatureTests
             var now = new DateTime(2026, 11, 5, 8, 0, 0, DateTimeKind.Utc);
             var calendar = CalendarExport.Write(sample, new(true, 30), now, id => "确认号：A,B;C");
             var text = calendar.Text;
-            Check(calendar.Events == 10, "应有 3 个每日概览和 7 个定时事件，实际 " + calendar.Events);
+            Check(calendar.Events == 15, "应有 3 个每日概览和 12 个模块事件，实际 " + calendar.Events);
             Check(text.StartsWith("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n") && text.EndsWith("END:VCALENDAR\r\n"), "日历头尾");
             Check(!text.Replace("\r\n", "").Contains('\n') && !text.Replace("\r\n", "").Contains('\r'), "只能使用 CRLF 换行");
             foreach (var line in text.Split("\r\n")) Check(Encoding.UTF8.GetByteCount(line) <= 75, "行超过 75 字节：" + line);
             var unfolded = text.Replace("\r\n ", "");
             Check(unfolded.Contains("DTSTART:20261107T003000Z") && unfolded.Contains("DTEND:20261107T011000Z"), "08:30 上海时间应为 00:30 UTC");
+            foreach (var (_, item) in sample.Entries()) Check(unfolded.Contains("UID:" + item.S("id")), "模块缺少日历事件：" + Planner.Title(item));
+            string Block(string summary) { int at = unfolded.IndexOf("SUMMARY:" + summary, StringComparison.Ordinal); Check(at > 0, "缺少事件：" + summary); int begin = unfolded.LastIndexOf("BEGIN:VEVENT", at, StringComparison.Ordinal); return unfolded[begin..unfolded.IndexOf("END:VEVENT", at, StringComparison.Ordinal)]; }
+            var hotel = Block("住宿 · 湖滨小院（2 晚）");
+            Check(hotel.Contains("DTSTART:20261106T030000Z") && hotel.Contains("DTEND:20261108T023000Z") && hotel.Contains("TRANSP:TRANSPARENT"), "酒店应从入住 11:00 持续到退房 10:30：" + hotel);
+            var back = Block("回酒店 · 湖滨小院"); Check(back.Contains("DTSTART:20261107T120000Z") && back.Contains("DTEND:20261107T130000Z"), "只有开始时间时按 1 小时显示");
+            var walk = Block("下午 · 西湖湖滨散步"); Check(walk.Contains("DTSTART;VALUE=DATE:20261106") && walk.Contains("DTEND;VALUE=DATE:20261107"), "时间段模块应为当天全天事件");
+            Check(Block("步行 · 凤起路站 → 湖滨小院（12 分钟）").Contains("VALUE=DATE:20261106"), "无具体时间的交通程也要导出");
+            Check(Block("返程准备").Contains("☐") || Block("返程准备").Contains("☑"), "清单事项写入描述");
             Check(unfolded.Contains("DTSTART;VALUE=DATE:20261106") && unfolded.Contains("DTEND;VALUE=DATE:20261107"), "全天事件结束日期应为次日");
             Check(unfolded.Contains("确认号：A\\,B\\;C"), "逗号和分号应转义");
             Check(unfolded.Contains("TRIGGER:-PT30M") && unfolded.Contains("TRANSP:TRANSPARENT"), "提醒与全天不占用");
@@ -49,7 +57,7 @@ internal static class FeatureTests
             var again = CalendarExport.Write(sample, new(true, 30), now.AddDays(1), id => "");
             var uids = (string s) => s.Replace("\r\n ", "").Split("\r\n").Where(l => l.StartsWith("UID:")).ToList();
             Check(uids(text).SequenceEqual(uids(again.Text)), "重复导出的 UID 应保持不变");
-            Check(CalendarExport.Write(sample, new(false, 0), now).Events == 7 && !CalendarExport.Write(sample, new(false, 0), now).Text.Contains("VALARM"));
+            Check(CalendarExport.Write(sample, new(false, 0), now).Events == 12 && !CalendarExport.Write(sample, new(false, 0), now).Text.Contains("VALARM"));
             var empty = Planner.Create("空"); Check(CalendarExport.Write(empty, new(), now).Events == 0);
             var b = new StringBuilder(); CalendarExport.Fold(b, "SUMMARY:" + new string('汉', 40)); Check(b.ToString().Split("\r\n").All(l => Encoding.UTF8.GetByteCount(l) <= 75), "中文折行不能截断字符");
             Check(CalendarExport.Local(new DateOnly(2026, 3, 8), "02:30", "America/New_York") == new DateTime(2026, 3, 8, 7, 30, 0), "夏令时跳过的时刻顺延");
@@ -123,6 +131,31 @@ internal static class FeatureTests
                 Reject(() => new BookingDetails { Confirmation = new string('x', 101) }.Validate());
                 await File.WriteAllTextAsync(Path.Combine(local.Folder(pid), "extras.json"), "{broken"); var recovered = new LocalData(dir);
                 Check(recovered.Booking(pid, item) == null && Directory.GetFiles(local.Folder(pid), "extras.json.*.bad").Length == 1, "损坏的本地数据应另存为 .bad 而不是覆盖");
+            }
+            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        });
+
+        await testAsync("数据迁移到软件目录：项目、本机数据和教程状态", async () =>
+        {
+            var dir = Path.Combine(output, "migrate-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string legacyData = Path.Combine(dir, "old-data"), legacyProjects = Path.Combine(dir, "old-projects"), elsewhere = Path.Combine(dir, "mine");
+                var old = new WorkspaceStore(legacyData, legacyProjects); var a = sample.Copy(); var b = Planner.Duplicate(sample);
+                await old.Save(a); await old.Save(b, saveAs: Path.Combine(elsewhere, "自选位置.trip")); await old.CompleteTutorial();
+                await old.Local.SaveBooking(a.S("id"), a.Entries().First().Item.S("id"), new BookingDetails { Confirmation = "MIG-1" });
+                var recycled = new List<string>();
+                var store = new WorkspaceStore(Path.Combine(dir, "app", "data"), Path.Combine(dir, "app", "projects"));
+                var notice = store.MigrateLegacy(legacyData, legacyProjects, (path, folder) => recycled.Add(path));
+                Check(notice != null && notice.Contains("1 个项目文件"), notice ?? "未迁移");
+                await store.Load();
+                Check(store.Projects.Count == 2 && !store.NeedsTutorial, "迁移后项目和教程状态应保留");
+                var moved = store.State.Records.First(r => r.Id == a.S("id")).Path;
+                Check(moved.StartsWith(Path.Combine(dir, "app", "projects")) && File.Exists(moved), "默认位置的项目应移到软件目录");
+                Check(store.State.Records.First(r => r.Id == b.S("id")).Path == Path.Combine(elsewhere, "自选位置.trip"), "用户自选位置的项目保持不动");
+                Check(store.Local.Booking(a.S("id"), a.Entries().First().Item.S("id"))?.Confirmation == "MIG-1", "本机预订信息应一起迁移");
+                Check(recycled.Contains(legacyData) && recycled.Any(p => p.StartsWith(legacyProjects)), "旧文件迁移后移入回收站");
+                Check(store.MigrateLegacy(legacyData, legacyProjects, (_, _) => { }) == null, "已有新数据时不重复迁移");
             }
             finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
         });

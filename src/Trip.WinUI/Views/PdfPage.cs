@@ -102,7 +102,8 @@ public sealed class PdfPage : Grid, IDisposable
         await Task.Delay(100);
         if (disposed || ticket != revision) return;
         await generateGate.WaitAsync();
-        string temp = Path.Combine(Path.GetTempPath(), "TripPlanner-" + Guid.NewGuid().ToString("N") + ".pdf");
+        Directory.CreateDirectory(Trip.Storage.WorkspaceStore.TempFolder);
+        string temp = Path.Combine(Trip.Storage.WorkspaceStore.TempFolder, "TripPlanner-" + Guid.NewGuid().ToString("N") + ".pdf");
         try
         {
             if (disposed || ticket != revision) return;
@@ -133,7 +134,7 @@ public sealed class PdfPage : Grid, IDisposable
     // Preview documents can still hold their file when the page is disposed; sweep leftovers from earlier sessions.
     static void SweepStalePreviews()
     {
-        try { foreach (var path in Directory.EnumerateFiles(Path.GetTempPath(), "TripPlanner-*.pdf")) if (File.GetLastWriteTimeUtc(path) < DateTime.UtcNow.AddHours(-1)) TryDelete(path); }
+        try { if (!Directory.Exists(Trip.Storage.WorkspaceStore.TempFolder)) return; foreach (var path in Directory.EnumerateFiles(Trip.Storage.WorkspaceStore.TempFolder, "TripPlanner-*.pdf")) if (File.GetLastWriteTimeUtc(path) < DateTime.UtcNow.AddHours(-1)) TryDelete(path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
     public void Dispose() { disposed = true; revision++; resizeSettle.Stop(); preview.ItemsSource = null; document = null; foreach (var path in temporary) TryDelete(path); }

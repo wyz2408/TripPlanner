@@ -110,12 +110,14 @@ public static class Forms
             var people = draft.Settings().A("participants"); foreach (var person in people.Objects().ToList()) { var part = new FormSection { Title = people.IndexOf(person) == 0 ? "同行人员" : "", InlineActions = true }; form.Sections.Add(part); Text(part, person, "name", "姓名"); part.Actions.Add(new("移除此人", () => form.Run(() => { Contract.Require(people.Count > 1, "至少保留一位同行人员。"); people.Remove(person); Build(); }))); }
             form.Section("").Actions.Add(new("增加一人", () => form.Run(() => { Contract.Require(people.Count < 100, "最多 100 人。"); people.Add(J.Obj(new { id = J.Id(), name = "" })); s.O("features")["multiPeople"] = true; Build(); })));
             var features = form.Section("规划选项"); foreach (var (key, label) in new[] { ("multiCurrency", "多货币"), ("multiTimezone", "多时区"), ("multiPeople", "多人同行"), ("budget", "启用预算") }) features.Fields.Add(new Field(label, s.O("features").B(key), v => { s.O("features")[key] = v; Build(); }));
-            var money = form.Section("预算及汇率"); if (s.O("features").B("budget")) Number(money, m, "budget", "预算上限（人民币）", true); Select(money, m, "currency", "默认币种", Choices(Contract.CurrencyMap(draft)));
+            // Rows: budget alone, default currency beside the online-rate status, then the rates two per row.
+            var money = form.Section("预算及汇率"); if (s.O("features").B("budget")) { Number(money, m, "budget", "预算上限（人民币）", true); money.Fields[^1].RowGroup = "budget"; }
+            Select(money, m, "currency", "默认币种", Choices(Contract.CurrencyMap(draft))); money.Fields[^1].RowGroup = "currency";
             var shown = Contract.CurrencyMap(draft).Where(x => x.Key != "CNY" && (s.O("features").B("multiCurrency") || m.O("rates").ContainsKey(x.Key) || draft.Entries().Any(e => Planner.Costs(e.Item).Any(c => c.S("currency") == x.Key)))).ToList();
             if (rates != null && shown.Count > 0)
             {
                 var codes = shown.Select(x => x.Key).ToList();
-                money.Fields.Add(new Field("在线汇率", rateStatus, _ => { }) { ReadOnly = true });
+                money.Fields.Add(new Field("在线汇率", rateStatus, _ => { }) { ReadOnly = true, RowGroup = "currency" });
                 money.Actions.Add(new("在线更新汇率", async () =>
                 {
                     try
