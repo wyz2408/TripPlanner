@@ -682,7 +682,13 @@ public static class NativeUiChecks
             strip.ChangeView(strip.ScrollableWidth, null, null, true); await Task.Delay(200); await Capture(root, output, "08-many-days");
             results.Add("PASS 24个行程日独立横向滚动布局");
             await vm.OpenPath(Path.Combine(output, "sample.trip"));
-            vm.SidebarVisible = false;
+            // Sidebar icons must keep their height when the pane opens or closes.
+            var sidebar = (FrameworkElement)root.FindName("PaneContent");
+            List<double> IconRows() => All<FontIcon>(sidebar).Where(i => i.ActualWidth > 0 && Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(i).Opacity > .5f && !All<ScrollViewer>(sidebar).Any(s => All<FontIcon>(s).Contains(i))).Select(i => Math.Round(i.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point()).Y, 1)).ToList();
+            vm.SidebarVisible = true; await Task.Delay(400); var openRows = IconRows();
+            vm.SidebarVisible = false; await Task.Delay(400); var closedRows = IconRows();
+            if (openRows.Count < 3 || !openRows.SequenceEqual(closedRows)) throw new Exception("侧栏开合前后图标高度变化：" + string.Join(",", openRows) + " / " + string.Join(",", closedRows));
+            results.Add("PASS 侧栏开合前后图标位置不变");
             App.Main.AppWindow.Resize(new Windows.Graphics.SizeInt32(980, 760)); await Task.Delay(350);
             var pane = (FrameworkElement)root.FindName("PaneContent"); var toggle = (FrameworkElement)root.FindName("SidebarToggle");
             var point = toggle.TransformToVisual(pane).TransformPoint(new Windows.Foundation.Point());

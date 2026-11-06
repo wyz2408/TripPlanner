@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 
@@ -44,3 +44,4 @@ public sealed class SelectedProjectBrush : IValueConverter
 
 public sealed class BoolVisibility : IValueConverter { public object Convert(object value, Type type, object parameter, string language) => value is true ? Visibility.Visible : Visibility.Collapsed; public object ConvertBack(object value, Type type, object parameter, string language) => throw new NotSupportedException(); }
 public sealed class ViewVisibility : IValueConverter { public object Convert(object value, Type type, object parameter, string language) => Equals(value, parameter) ? Visibility.Visible : Visibility.Collapsed; public object ConvertBack(object value, Type type, object parameter, string language) => throw new NotSupportedException(); }
+public sealed class BoolOpacity : IValueConverter { public object Convert(object value, Type type, object parameter, string language) => value is true ? 1d : 0d; public object ConvertBack(object value, Type type, object parameter, string language) => throw new NotSupportedException(); }

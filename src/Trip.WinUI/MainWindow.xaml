@@ -2,6 +2,7 @@
   <Grid x:Name="Root" Background="Transparent">
     <Grid.Resources>
       <local:BoolVisibility x:Key="Visible" />
+      <local:BoolOpacity x:Key="Shown" />
       <local:ViewVisibility x:Key="ViewVisible" />
       <local:ModuleColor x:Key="ModuleColor" />
       <local:SelectedProjectBrush x:Key="ProjectBrush" />
@@ -40,7 +41,7 @@
             <RowDefinition Height="Auto" />
           </Grid.RowDefinitions>
           <Grid>
-            <TextBlock Text="行程" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" Margin="8,0,45,0" Visibility="{Binding SidebarVisible,Converter={StaticResource Visible}}" />
+            <TextBlock Text="行程" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" Margin="8,0,45,0" Opacity="{Binding SidebarVisible,Converter={StaticResource Shown}}"><TextBlock.OpacityTransition><ScalarTransition Duration="0:0:0.15" /></TextBlock.OpacityTransition></TextBlock>
             <Button x:Name="SidebarToggle" Tag="sidebar" Click="OnAction" HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" Padding="9" ToolTipService.ToolTip="收起侧栏">
               <!-- Pane glyphs (not a chevron) so the toggle never reads as "back"; the two cross-fade on change. -->
               <Grid>
@@ -53,13 +54,14 @@
             <Button x:Name="TutorialNewProject" Tag="new" Click="OnAction" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="{ThemeResource AccentTintBrush}" BorderThickness="0" Padding="9,10" ToolTipService.ToolTip="新建项目">
               <StackPanel Orientation="Horizontal" Spacing="12">
                 <FontIcon Glyph="" FontSize="16" />
-                <TextBlock Text="新建项目" Visibility="{Binding SidebarVisible,Converter={StaticResource Visible}}" />
+                <!-- Labels fade but stay in layout: collapsing them changed the button heights and moved the icons. -->
+                <TextBlock Text="新建项目" Opacity="{Binding SidebarVisible,Converter={StaticResource Shown}}"><TextBlock.OpacityTransition><ScalarTransition Duration="0:0:0.15" /></TextBlock.OpacityTransition></TextBlock>
               </StackPanel>
             </Button>
             <Button Tag="open" Click="OnAction" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="9,10" ToolTipService.ToolTip="打开文件">
               <StackPanel Orientation="Horizontal" Spacing="12">
                 <FontIcon Glyph="" FontSize="16" />
-                <TextBlock Text="打开文件" Visibility="{Binding SidebarVisible,Converter={StaticResource Visible}}" />
+                <TextBlock Text="打开文件" Opacity="{Binding SidebarVisible,Converter={StaticResource Shown}}"><TextBlock.OpacityTransition><ScalarTransition Duration="0:0:0.15" /></TextBlock.OpacityTransition></TextBlock>
               </StackPanel>
             </Button>
           </StackPanel>
@@ -84,7 +86,7 @@
           <Button Grid.Row="3" Click="OnAppSettings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="9,10" ToolTipService.ToolTip="设置">
             <StackPanel Orientation="Horizontal" Spacing="12">
               <FontIcon Glyph="" FontSize="16" />
-              <TextBlock Text="设置" Visibility="{Binding SidebarVisible,Converter={StaticResource Visible}}" />
+              <TextBlock Text="设置" Opacity="{Binding SidebarVisible,Converter={StaticResource Shown}}"><TextBlock.OpacityTransition><ScalarTransition Duration="0:0:0.15" /></TextBlock.OpacityTransition></TextBlock>
             </StackPanel>
           </Button>
         </Grid>
