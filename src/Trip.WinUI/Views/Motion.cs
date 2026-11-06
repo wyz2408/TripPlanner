@@ -62,17 +62,6 @@ public static class Motion
         outgoing.StartAnimation("Opacity", Fade(0, 120)); outgoing.StartAnimation("Scale", Scale(1, .7f, 160));
         incoming.StartAnimation("Opacity", Fade(1, 220)); incoming.StartAnimation("Scale", Scale(.7f, 1, 260));
     }
-    // Slides an element that has just moved horizontally from its old position, e.g. following the sidebar.
-    public static void SlideX(UIElement element, double fromX)
-    {
-        if (Math.Abs(fromX) < 1 || !Settings.AnimationsEnabled) return;
-        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
-        var visual = ElementCompositionPreview.GetElementVisual(element); var compositor = visual.Compositor;
-        var animation = compositor.CreateVector3KeyFrameAnimation();
-        animation.InsertKeyFrame(0, new Vector3((float)fromX, 0, 0)); animation.InsertKeyFrame(1, Vector3.Zero, compositor.CreateCubicBezierEasingFunction(new Vector2(.1f, .9f), new Vector2(.2f, 1)));
-        animation.Duration = TimeSpan.FromMilliseconds(260);
-        visual.StartAnimation("Translation", animation);
-    }
     public static void Reposition(UIElement element, double fromY)
     {
         if (Math.Abs(fromY) < 1 || !Settings.AnimationsEnabled) return;

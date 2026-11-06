@@ -687,7 +687,7 @@ public static class NativeUiChecks
             var pane = (FrameworkElement)root.FindName("PaneContent"); var toggle = (FrameworkElement)root.FindName("SidebarToggle");
             var point = toggle.TransformToVisual(pane).TransformPoint(new Windows.Foundation.Point());
             if (pane.ActualWidth > 57 || point.X < 0 || point.X + toggle.ActualWidth > 57) throw new Exception("侧栏收起后展开按钮不在可见范围");
-            vm.SidebarVisible = true; await Task.Delay(150); if (pane.ActualWidth < 230) throw new Exception("侧栏无法展开"); vm.SidebarVisible = false;
+            vm.SidebarVisible = true; await Task.Delay(400); if (pane.ActualWidth < 230) throw new Exception("侧栏无法展开"); vm.SidebarVisible = false;
             await Capture(root, output, "05-narrow"); results.Add("PASS WinUI 收起侧栏与窗口缩放渲染");
         }
         catch (Exception e) { results.Add("FAIL " + e); }

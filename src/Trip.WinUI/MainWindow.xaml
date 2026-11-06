@@ -29,9 +29,10 @@
         </AutoSuggestBox.ItemTemplate>
       </AutoSuggestBox>
     </Grid>
-    <SplitView Grid.Row="1" x:Name="Shell" IsPaneOpen="{Binding SidebarVisible,Mode=TwoWay}" DisplayMode="CompactInline" CompactPaneLength="56" OpenPaneLength="236" PaneBackground="Transparent">
+    <!-- Always-open inline pane whose width code animates (56 collapsed, 236 expanded); see UpdatePane. -->
+    <SplitView Grid.Row="1" x:Name="Shell" IsPaneOpen="True" DisplayMode="Inline" OpenPaneLength="236" PaneBackground="Transparent">
       <SplitView.Pane>
-        <Grid x:Name="PaneContent" Width="236" HorizontalAlignment="Left" Padding="10,12,10,14" RowSpacing="12">
+        <Grid x:Name="PaneContent" HorizontalAlignment="Stretch" Padding="10,12,10,14" RowSpacing="12">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />

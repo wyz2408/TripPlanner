@@ -127,7 +127,24 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(SidebarToggle, open ? "\u6536\u8D77\u4FA7\u680F" : "\u5C55\u5F00\u4FA7\u680F");
         Motion.Swap(open ? SidebarExpandGlyph : SidebarCollapseGlyph, open ? SidebarCollapseGlyph : SidebarExpandGlyph, animate);
     }
-    void UpdateUi() { PaneContent.Width = ViewModel.SidebarVisible ? 236 : 56; Shell.IsPaneOpen = ViewModel.SidebarVisible; UpdateSidebarGlyph(); Title = ViewModel.Title + " · 旅行规划"; EmptyState.Visibility = ViewModel.HasProject ? Visibility.Collapsed : Visibility.Visible; ItineraryPage.Visibility = ViewModel.HasProject && ViewModel.View == "itinerary" ? Visibility.Visible : Visibility.Collapsed; BudgetPage.Visibility = ViewModel.HasProject && ViewModel.View == "budget" ? Visibility.Visible : Visibility.Collapsed; BookingsPage.Visibility = ViewModel.HasProject && ViewModel.View == "bookings" ? Visibility.Visible : Visibility.Collapsed; ItineraryTab.IsChecked = ViewModel.View == "itinerary"; BudgetTab.IsChecked = ViewModel.View == "budget"; BookingsTab.IsChecked = ViewModel.View == "bookings"; }
+    // The sidebar width is animated frame by frame, so the editing area keeps its right edge and only its
+    // left edge moves. SplitView's own compact open/close resized the content at once and then slid it,
+    // which made everything right-aligned jump by the pane width before settling.
+    const double PaneOpen = 236, PaneCompact = 56;
+    Microsoft.UI.Xaml.Media.Animation.Storyboard? paneMotion;
+    void UpdatePane()
+    {
+        double target = ViewModel.SidebarVisible ? PaneOpen : PaneCompact, current = Shell.OpenPaneLength;
+        // Continue from wherever an interrupted animation left the pane.
+        paneMotion?.Stop(); paneMotion = null; Shell.OpenPaneLength = current;
+        if (Math.Abs(current - target) < .5 || !Motion.Enabled || !Root.IsLoaded) { Shell.OpenPaneLength = target; return; }
+        var slide = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation { From = current, To = target, Duration = TimeSpan.FromMilliseconds(250), EnableDependentAnimation = true, EasingFunction = new Microsoft.UI.Xaml.Media.Animation.ExponentialEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut, Exponent = 5 } };
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(slide, Shell); Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(slide, "OpenPaneLength");
+        var storyboard = new Microsoft.UI.Xaml.Media.Animation.Storyboard(); storyboard.Children.Add(slide); paneMotion = storyboard;
+        storyboard.Completed += (_, _) => { if (paneMotion != storyboard) return; Shell.OpenPaneLength = target; storyboard.Stop(); paneMotion = null; };
+        storyboard.Begin();
+    }
+    void UpdateUi() { UpdatePane(); UpdateSidebarGlyph(); Title = ViewModel.Title + " · 旅行规划"; EmptyState.Visibility = ViewModel.HasProject ? Visibility.Collapsed : Visibility.Visible; ItineraryPage.Visibility = ViewModel.HasProject && ViewModel.View == "itinerary" ? Visibility.Visible : Visibility.Collapsed; BudgetPage.Visibility = ViewModel.HasProject && ViewModel.View == "budget" ? Visibility.Visible : Visibility.Collapsed; BookingsPage.Visibility = ViewModel.HasProject && ViewModel.View == "bookings" ? Visibility.Visible : Visibility.Collapsed; ItineraryTab.IsChecked = ViewModel.View == "itinerary"; BudgetTab.IsChecked = ViewModel.View == "budget"; BookingsTab.IsChecked = ViewModel.View == "bookings"; }
     void RefreshThemeSurfaces(DependencyObject parent)
     {
         if (parent is BookingBadge badge) badge.RefreshTheme(Root.ActualTheme);
