@@ -51,11 +51,17 @@ let form = null;
 // paint per frame. Layout changes (insert, delete, reorder) use FLIP: measure, change, slide from the
 // old position. A single soft ease-out curve keeps everything feeling consistent.
 const EASE = 'cubic-bezier(.22,1,.36,1)', EASE_IN = 'cubic-bezier(.4,0,1,1)';
+// Resolves when an animation ends, or shortly after it should have: browsers pause animations in
+// background tabs, and code awaiting an exit (closing a dialog, deleting a card) must not hang.
+function settled(a) {
+  const t = a.effect.getTiming(), limit = (t.delay || 0) + (+t.duration || 0) + 150;
+  return Promise.race([a.finished.catch(() => {}), new Promise(r => setTimeout(r, limit))]);
+}
 const Motion = {
   get on() { return !matchMedia('(prefers-reduced-motion: reduce)').matches; },
   play(el, frames, o = {}) {
     if (!el?.animate || !Motion.on) return Promise.resolve();
-    return el.animate(frames, { duration: 360, easing: EASE, ...o }).finished.catch(() => {});
+    return settled(el.animate(frames, { duration: 360, easing: EASE, ...o }));
   },
   enter: (el, delay = 0, y = 8) => Motion.play(el, [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: 'none' }], { duration: 420, delay, fill: 'backwards' }),
   pop: (el, delay = 0) => Motion.play(el, [{ opacity: 0, transform: 'translateY(6px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay, fill: 'backwards' }),
@@ -66,8 +72,10 @@ const rects = (sel, root = document) => new Map($$(sel, root).map(el => [el.data
 // FLIP: read every new position first, then start the animations, so there is one layout pass.
 function flip(sel, before, popNew = true, root = document) {
   const moves = $$(sel, root).map(el => [el, before.get(el.dataset.id), el.getBoundingClientRect()]);
+  const moving = moves.some(([, r0, r1]) => r0 && Math.abs(r0.top - r1.top) + Math.abs(r0.left - r1.left) > 2);
   for (const [el, r0, r1] of moves) {
-    if (!r0) { if (popNew) Motion.pop(el); continue; }
+    // New items appear once their neighbours have mostly made room, so they never overlap mid-slide.
+    if (!r0) { if (popNew) Motion.pop(el, moving ? 180 : 0); continue; }
     const dx = r0.left - r1.left, dy = r0.top - r1.top;
     if (Math.abs(dx) > 1 || Math.abs(dy) > 1) Motion.play(el, [{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 420 });
   }
@@ -132,23 +140,35 @@ function animateDialog(frames, backdrop, o) {
   if (!Motion.on || !dlg.animate) return Promise.resolve();
   const a = dlg.animate(frames, { easing: EASE, ...o }); dialogAnims.push(a);
   try { dialogAnims.push(dlg.animate(backdrop, { ...o, pseudoElement: '::backdrop' })); } catch { /* pseudo-element animation unsupported */ }
-  return a.finished.catch(() => {});
+  return settled(a);
 }
 const isSheet = () => matchMedia('(max-width: 640px)').matches;
+let closing = null;
 function openDialog(f) {
-  const wasOpen = dlg.open; form = f; renderForm(true);
+  const wasOpen = dlg.open; form = f; closing = null; renderForm(true);
   if (!wasOpen) {
     dlg.showModal();
     animateDialog(isSheet() ? [{ transform: 'translateY(100%)' }, { transform: 'none' }] : [{ transform: 'translateY(12px) scale(.97)', opacity: 0 }, { transform: 'none', opacity: 1 }], [{ opacity: 0 }, { opacity: 1 }], { duration: isSheet() ? 420 : 340 });
-  } else { dialogAnims.forEach(a => a.cancel()); dialogAnims = []; Motion.enter($('.d-content', dlg), 0, 6); }
+  } else {
+    // Swapping content in an open dialog (e.g. type picker → module form): a short cross-fade hides
+    // the size change instead of closing and reopening the whole dialog.
+    dialogAnims.forEach(a => a.cancel()); dialogAnims = [];
+    if (Motion.on) dialogAnims.push(dlg.animate([{ opacity: .3, transform: 'scale(.985)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: EASE }));
+  }
   setTimeout(() => { const el = $('[autofocus]', dlg); if (el && !narrow()) el.focus(); }, 40);
 }
-async function closeDialog() {
-  if (!dlg.open) { form = null; return; }
+function closeDialog() {
+  if (!dlg.open) { form = null; return Promise.resolve(); }
+  // A second close (double Esc, Esc then 取消) joins the running exit instead of restarting it.
+  if (closing) return closing;
   form = null;
-  await animateDialog(isSheet() ? [{ transform: 'none' }, { transform: 'translateY(100%)' }] : [{ transform: 'none', opacity: 1 }, { transform: 'translateY(8px) scale(.98)', opacity: 0 }], [{ opacity: 1 }, { opacity: 0 }], { duration: isSheet() ? 260 : 180, easing: EASE_IN, fill: 'forwards' });
-  // A dialog opened while this one was leaving keeps the element (openDialog cancelled the exit).
-  if (!form) { dlg.close(); dialogAnims.forEach(a => a.cancel()); dialogAnims = []; }
+  closing = animateDialog(isSheet() ? [{ transform: 'none' }, { transform: 'translateY(100%)' }] : [{ transform: 'none', opacity: 1 }, { transform: 'translateY(8px) scale(.98)', opacity: 0 }], [{ opacity: 1 }, { opacity: 0 }], { duration: isSheet() ? 260 : 180, easing: EASE_IN, fill: 'forwards' })
+    .then(() => {
+      // A dialog opened while this one was leaving keeps the element (openDialog cancelled the exit).
+      if (!form) { dlg.close(); dialogAnims.forEach(a => a.cancel()); dialogAnims = []; }
+      closing = null;
+    });
+  return closing;
 }
 dlg.addEventListener('cancel', e => { e.preventDefault(); if (form?.resolve) form.resolve(null); closeDialog(); });
 dlg.addEventListener('close', () => { if (!dlg.open) form = null; });
@@ -323,7 +343,7 @@ const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周�
 const week = d => WEEK[new Date(d + 'T00:00:00Z').getUTCDay()];
 const md = d => `${+d.slice(5, 7)}月${+d.slice(8, 10)}日`;
 const KIND = { activity: '景点活动', transport: '交通', stay: '住宿', meal: '餐饮', note: '备注', checklist: '清单' };
-const ENTER = { itinerary: '.rail, .day-head, .module, .empty-day, .modules-foot, .aside-card, .no-days', budget: '.section-title, .stat, .notes-line, .warn-line, .chart-card, .detail-card', bookings: '.section-title, .filters, .book-row, .book-empty' };
+const ENTER = { itinerary: '.rail, .day-head, .module, .empty-day, .modules-foot, .no-days', budget: '.section-title, .stat, .notes-line, .warn-line, .chart-card, .detail-card', bookings: '.section-title, .filters, .book-row, .book-empty' };
 function renderView(mode = 'flip') {
   const view = $('#view'); if (!view || !state.project) return;
   const sc = main(), top = sc.scrollTop, list = $('.rail-list', view), left = list?.scrollLeft ?? 0, listTop = list?.scrollTop ?? 0;
@@ -341,7 +361,7 @@ function renderView(mode = 'flip') {
   const nl = $('.rail-list', view); if (nl && nl !== list) { nl.scrollLeft = left; nl.scrollTop = listTop; }
   sc.scrollTop = mode === 'flip' || mode === 'none' ? top : 0;
   if (mode === 'flip') { flip('.module', mods, true, view); flip('.day-btn', days, true, view); }
-  if (mode === 'day') { flip('.day-btn', days, true, view); Motion.stagger($$('.day-head, .module, .empty-day, .modules-foot, .aside-card', view)); }
+  if (mode === 'day') { flip('.day-btn', days, true, view); Motion.stagger($$('.day-head, .module, .empty-day, .modules-foot', view)); }
   if (mode === 'enter') Motion.stagger($$(ENTER[state.view], view).slice(0, 12));
   if (state.view === 'budget') drawCharts(mode === 'enter' || mode === 'day');
   // Bring the selected day into view inside the rail (vertical on wide screens, horizontal on narrow).
@@ -404,16 +424,6 @@ function moduleCard(p, d, b, i, count) {
       <div class="card-foot"><button class="btn ghost sm icon mv" data-act="up" data-id="${b.id}" title="上移" aria-label="上移" ${i > 0 ? '' : 'disabled'}>${icon('up')}</button><button class="btn ghost sm icon mv" data-act="down" data-id="${b.id}" title="下移" aria-label="下移" ${i < count - 1 ? '' : 'disabled'}>${icon('down')}</button><button class="btn ghost sm icon" data-act="item-menu" data-id="${b.id}" title="更多操作" aria-label="更多操作">${icon('more')}</button><button class="btn ghost sm icon drag-handle" data-drag="${b.id}" title="拖动排序，或拖到左侧的某一天" aria-label="拖动">${icon('grip')}</button></div>
     </article></div>`;
 }
-// Overview of the selected day, shown as a third column on wide screens.
-function dayAside(p, d) {
-  const rows = M.rows(p).filter(r => r.date === d.date), s = M.sum(p, rows);
-  const timed = d.items.filter(b => M.schedule(b)).length;
-  const pending = d.items.filter(b => M.hasBooking(b) && b.booking === 'pending');
-  return `<aside class="day-aside"><div class="panel aside-card"><h4>当天概览</h4><div class="aside-stats">
-      <div><span class="caption">安排</span><b>${d.items.length}</b></div><div><span class="caption">已定时间</span><b>${timed}<small class="caption"> / ${d.items.length}</small></b></div>
-      <div class="full"><span class="caption">当天费用 · 人民币</span><b>${rows.length ? (s.total === null ? '汇率待填写' : '¥' + n2(s.total)) : '—'}</b></div></div></div>
-    <div class="panel aside-card"><h4>待预订</h4>${pending.length ? `<div class="aside-list">${pending.map(b => `<button data-act="item-edit" data-id="${b.id}"><i style="background:var(--c-${b.type})"></i><span>${esc(M.title(b))}</span>${b.bookingInfo.deadline ? `<small class="caption">截止 ${b.bookingInfo.deadline.slice(5)}</small>` : ''}</button>`).join('')}</div>` : '<div class="aside-empty">这一天没有待预订的安排</div>'}</div></aside>`;
-}
 const stripSig = p => p.settings.dayStart + p.days.map(x => x.id + x.date + x.city + x.items.length).join('|');
 function stripView() {
   const p = state.project, d = currentDay();
@@ -430,7 +440,7 @@ function itineraryView() {
       <div class="dh-actions"><button class="btn" data-act="day-edit">${icon('edit')}编辑当天</button><button class="btn ghost icon danger" data-act="day-delete" title="删除行程日" aria-label="删除行程日">${icon('trash')}</button></div></div>
     <div class="timeline${d.items.length ? '' : ' empty'}" data-ctx="blank">${d.items.length ? d.items.map((b, i) => moduleCard(p, d, b, i, d.items.length)).join('') : '<div class="empty-day"><b>这一天还没有安排</b><span>添加景点、交通、住宿或餐饮，开始规划当天的行程。</span></div>'}</div>
     <div class="modules-foot"><button class="btn add-module" data-act="item-new">${icon('add')}添加模块</button>
-      <div class="prev-next"><button class="btn ghost" data-act="previous" ${idx > 0 ? '' : 'disabled'}>${icon('left')}上一天</button><button class="btn ghost" data-act="next" ${idx < p.days.length - 1 ? '' : 'disabled'}>下一天${icon('right')}</button></div></div></section>${dayAside(p, d)}`;
+      <div class="prev-next"><button class="btn ghost" data-act="previous" ${idx > 0 ? '' : 'disabled'}>${icon('left')}上一天</button><button class="btn ghost" data-act="next" ${idx < p.days.length - 1 ? '' : 'disabled'}>下一天${icon('right')}</button></div></div></section>`;
 }
 const findItem = (p, id) => { for (const d of p.days) { const i = d.items.findIndex(b => b.id === id); if (i >= 0) return { day: d, index: i, item: d.items[i] }; } return null; };
 const moduleEl = id => $(`.module[data-id="${CSS.escape(id)}"]`);
@@ -674,12 +684,12 @@ function openPicker(title, current, choose) {
 function newModule() {
   if (!state.project) return;
   const d = currentDay(); if (!d) return openDay(null);
-  openPicker('添加行程模块', '', async type => { await closeDialog(); openItem(d.id, M.newItem(type, state.project, d.id), true); });
+  openPicker('添加行程模块', '', type => openItem(d.id, M.newItem(type, state.project, d.id), true));
 }
 function convertModule(id) {
   const p = state.project, f = findItem(p, id); if (!f) return;
   const original = f.item;
-  openPicker('转换模块类型', original.type, async type => {
+  openPicker('转换模块类型', original.type, type => {
     let b;
     if (type === original.type) b = M.clone(original);
     else {
@@ -693,7 +703,7 @@ function convertModule(id) {
         else if (curs.length > 1) { const s = M.sum(p, cs.map(c => ({ currency: c.currency, amount: M.costTotal(c) }))); if (s.total === null) { formError('请先补全汇率，再将多币种交通转换为其他模块。'); return; } b.cost = { amount: s.total, currency: 'CNY', basis: 'total' }; }
       }
     }
-    await closeDialog(); openItem(f.day.id, b, false);
+    openItem(f.day.id, b, false);
   });
 }
 function moveModule(id) {
@@ -929,11 +939,14 @@ function blankMenu(point) {
 let drag = null;
 function dragTargets(d) {
   const shift = main().scrollTop - d.scroll0, others = d.list.filter(m => m !== d.mod);
-  const day = document.elementFromPoint(d.x, d.y)?.closest('.day-btn');
-  for (const b of $$('.day-btn')) b.classList.toggle('drop', b === day && b.dataset.id !== state.dayId);
-  d.day = day && day.dataset.id !== state.dayId ? day.dataset.id : null;
+  const hit = document.elementFromPoint(d.x, d.y)?.closest('.day-btn');
+  const day = hit && hit.dataset.id !== state.dayId ? hit.dataset.id : null;
   // Insertion index among the other cards, from their positions when the drag began.
-  d.to = d.day ? d.from : others.filter(m => { const r = d.rects.get(m); return r.top - shift + r.height / 2 < d.y; }).length;
+  const to = day ? d.from : others.filter(m => { const r = d.rects.get(m); return r.top - shift + r.height / 2 < d.y; }).length;
+  // Only touch the DOM when the drop target changes, not on every pointer move.
+  if (day === d.day && to === d.to && d.placed) return;
+  d.day = day; d.to = to; d.placed = true;
+  for (const b of $$('.day-btn')) b.classList.toggle('drop', b.dataset.id === day);
   others.forEach((m, j) => {
     const oi = d.list.indexOf(m), fin = j < d.to ? j : j + 1, s = d.day ? 0 : Math.sign(fin - oi) * d.step;
     m.style.transform = s ? `translateY(${s}px)` : '';
@@ -973,7 +986,13 @@ async function endDrag(cancel) {
   cancelAnimationFrame(d.raf); document.body.classList.remove('drag-active'); suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
   for (const b of $$('.day-btn.drop')) b.classList.remove('drop');
   const shift = main().scrollTop - d.scroll0, cleanup = () => { d.ghost.remove(); d.mod.classList.remove('drag-src'); for (const m of d.list) m.style.transform = ''; };
-  const settle = async (x, y) => { d.ghost.style.transition = 'translate .26s cubic-bezier(.22,1,.36,1)'; d.ghost.style.translate = `${x}px ${y}px`; await new Promise(r => setTimeout(r, Motion.on ? 260 : 0)); };
+  // Glide the floating card into its slot and drop the lift (scale/tilt) at the same time, so the real
+  // card replaces it without a visible snap.
+  const settle = async (x, y) => {
+    d.ghost.style.transition = 'translate .26s cubic-bezier(.22,1,.36,1)'; d.ghost.style.translate = `${x}px ${y}px`;
+    d.ghost.getAnimations().forEach(a => a.cancel());
+    await Motion.play(d.ghost, [{ transform: 'scale(1.02) rotate(-.5deg)' }, { transform: 'none' }], { duration: 260, fill: 'forwards' });
+  };
   if (!cancel && d.day) {
     const target = M.dayById(state.project, d.day), n = M.dayNumber(state.project, target);
     Motion.play(d.ghost, [{ opacity: 1 }, { opacity: 0, transform: 'scale(.6)' }], { duration: 200, fill: 'forwards' });
@@ -1026,7 +1045,8 @@ const ACTIONS = {
     const b = findItem(state.project, id).item;
     if (state.filterStatus && b.booking !== state.filterStatus) { Motion.exit(el.closest('.book-row')).then(() => { const before = rects('.book-row'); renderView('none'); flip('.book-row', before, false); }); return; }
     el.className = `btn status-btn ${b.booking}`;
-    const s = el.querySelector('.status'); s.className = 'status pop'; s.textContent = M.bookings[b.booking];
+    // Restart the pop animation even when the class is already present from an earlier toggle.
+    const s = el.querySelector('.status'); s.textContent = M.bookings[b.booking]; s.classList.remove('pop'); void s.offsetWidth; s.classList.add('pop');
   },
   check: el => {
     const id = el.dataset.id, i = +el.dataset.i, done = el.checked;
@@ -1084,9 +1104,12 @@ let pressTimer;
 document.addEventListener('pointerdown', e => {
   if (e.pointerType !== 'touch' || e.target.closest('.drag-handle')) return;
   clearTimeout(pressTimer);
+  pressStart = [e.clientX, e.clientY];
   pressTimer = setTimeout(() => { if (contextAt(e.target, { x: e.clientX, y: e.clientY })) { suppressClick = true; navigator.vibrate?.(8); } }, 520);
 }, { passive: true });
-for (const ev of ['pointerup', 'pointercancel', 'pointermove']) document.addEventListener(ev, e => { if (ev !== 'pointermove' || Math.abs(e.movementX) + Math.abs(e.movementY) > 6) clearTimeout(pressTimer); }, { passive: true });
+// movementX is not reported for touch in every browser, so measure the distance from the press point.
+let pressStart = [0, 0];
+for (const ev of ['pointerup', 'pointercancel', 'pointermove']) document.addEventListener(ev, e => { if (ev !== 'pointermove' || Math.hypot(e.clientX - pressStart[0], e.clientY - pressStart[1]) > 8) clearTimeout(pressTimer); }, { passive: true });
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.themePick !== undefined) return setTheme(el.value);

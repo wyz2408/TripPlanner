@@ -188,7 +188,9 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .itin { display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: 28px; align-items: start; }
 .rail { position: sticky; top: calc(var(--sticky-h, 60px) + 20px); display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - var(--sticky-h, 60px) - 40px); }
 .rail-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 6px 2px; font-size: 12px; font-weight: 600; color: var(--text-3); letter-spacing: .04em; }
-.rail-list { display: flex; flex-direction: column; gap: 3px; overflow-y: auto; padding: 2px; margin: -2px; scrollbar-width: thin; }
+/* Scrollable without a visible bar: cards sliding during an animation briefly overflow and would flash one. */
+.rail-list { display: flex; flex-direction: column; gap: 3px; overflow-y: auto; padding: 2px; margin: -2px; scrollbar-width: none; }
+.rail-list::-webkit-scrollbar { display: none; }
 .day-btn { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 7px 10px 7px 7px; border: 1px solid transparent; border-radius: 12px; background: transparent; text-align: left; transition: background-color .25s var(--ease), border-color .2s, box-shadow .25s var(--ease); }
 .day-btn:hover { background: var(--hover); }
 .day-btn.active { background: var(--surface); box-shadow: var(--shadow-1); border-color: var(--line); }
@@ -273,21 +275,6 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; user-select:
 .no-days .big svg.i { width: 26px; height: 26px; }
 .no-days h2 { margin: 0; font-size: 20px; }
 .no-days p { margin: 0 0 12px; color: var(--text-2); }
-/* Day overview column on wide screens */
-.day-aside { display: none; position: sticky; top: calc(var(--sticky-h, 60px) + 20px); flex-direction: column; gap: 12px; }
-@media (min-width: 1440px) { .itin { grid-template-columns: 248px minmax(0, 1fr) 280px; } .itin .day-aside { display: flex; } }
-.aside-card { padding: 16px 18px; }
-.aside-card h4 { margin: 0 0 12px; font-size: 13px; font-weight: 700; color: var(--text-2); }
-.aside-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.aside-stats div { display: flex; flex-direction: column; gap: 2px; }
-.aside-stats b { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.aside-stats .full { grid-column: 1 / -1; }
-.aside-list { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
-.aside-list button { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; font-size: 13px; transition: background-color .15s; }
-.aside-list button:hover { background: var(--hover); }
-.aside-list button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.aside-list i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.aside-empty { font-size: 13px; color: var(--text-3); }
 
 /* ---------- Budget ---------- */
 .section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
@@ -417,7 +404,7 @@ body.dragging .drop-veil div { transform: none; }
 @keyframes pulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 40%, transparent), var(--shadow-1); } to { box-shadow: 0 0 0 10px transparent, var(--shadow-1); } }
 .card.pulse { animation: pulse .9s var(--ease); }
 @keyframes pop-in { from { transform: scale(.7); opacity: 0; } }
-.pop { animation: pop-in .35s var(--ease); }
+.pop { display: inline-block; animation: pop-in .35s var(--ease); } /* inline boxes ignore transforms */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .3s; }
 
 /* ---------- Responsive ---------- */
