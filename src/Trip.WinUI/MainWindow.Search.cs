@@ -41,7 +41,8 @@ public sealed partial class MainWindow
         double width = Math.Clamp(maxRight - minX, 160, 400);
         double x = Math.Clamp(pane + (total - pane - width) / 2, minX, Math.Max(minX, maxRight - width));
         SearchBox.Width = width; SearchBox.Margin = new Thickness(Math.Round(x - padLeft), 0, 0, 0);
-        DispatcherQueue.TryEnqueue(UpdateTitleBarRegions);
+        // Registering the region is a call into the window manager; do it once the sidebar has settled.
+        if (paneMotion == null) DispatcherQueue.TryEnqueue(UpdateTitleBarRegions);
     }
 
     void UpdateTitleBarRegions()

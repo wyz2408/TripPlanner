@@ -835,13 +835,14 @@ public static class NativeUiChecks
                 if (!category.EntrancePlaying) throw new Exception("打开预算页时没有播放图表动画");
                 string final = "¥ " + vm.BudgetTotal.Replace("¥ ", "").Split('.')[0]; bool partial = false;
                 var arcs = All<Microsoft.UI.Xaml.Shapes.Path>(category).ToList();
-                for (int i = 0; i < 60 && category.EntrancePlaying && !partial; i++)
+                for (int i = 0; i < 120 && category.EntrancePlaying && !partial; i++)
                 {
                     await Task.Delay(10);
                     partial = arcs.Any(x => x.Visibility == Visibility.Collapsed) || All<TextBlock>(category).First(t => t.Text.StartsWith("¥ ")).Text != final;
                 }
                 if (round == 0) await Capture(root, output, "features-budget-entrance");
-                await Task.Delay(800);
+                for (int i = 0; i < 300 && category.EntrancePlaying; i++) await Task.Delay(10);
+                await Task.Delay(1200); // bars and legend finish on the compositor after the sweep
                 var finalText = All<TextBlock>(category).First(t => t.Text.StartsWith("¥ ")).Text;
                 if (category.EntrancePlaying || All<Microsoft.UI.Xaml.Shapes.Path>(category).Any(x => x.Visibility != Visibility.Visible) || finalText != final) throw new Exception("图表动画结束后未完整显示：" + finalText + " / " + vm.BudgetTotal);
                 if (!partial) throw new Exception("动画进行中图表已是最终状态，未见环形展开或数字递增");

@@ -62,16 +62,20 @@ public sealed partial class MainWindow : Window
     }
     void OnModuleSizeChanged(object sender, SizeChangedEventArgs e) => SizeModule((Grid)sender);
     void OnModuleLoaded(object sender, RoutedEventArgs e) => SizeModule((Grid)sender);
+    void OnModuleDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e) => SizeModule((Grid)sender);
+    // Transport cards take 86% of the card column through star columns (86* | 14*), so resizing needs no
+    // second layout pass; only a change of module kind touches the columns.
+    static readonly GridLength Full = new(1, GridUnitType.Star), Transport = new(86, GridUnitType.Star), Gap = new(14, GridUnitType.Star), None = new(0);
     static void SizeModule(Grid grid)
     {
         if (grid.DataContext is not ItemRow row) return;
         var card = grid.Children.OfType<Border>().FirstOrDefault(b => Grid.GetColumn(b) == 1);
-        if (card == null) return;
-        card.HorizontalAlignment = row.IsTransport ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
-        card.Margin = row.IsTransport ? new Thickness(9, 0, 0, 0) : new Thickness(0);
-        double width = row.IsTransport ? Math.Max(0, (grid.ActualWidth - 78) * .86 - 9) : double.NaN;
-        // Skip sub-pixel width changes so a window resize does not re-measure every card each frame.
-        if (!(double.IsNaN(width) && double.IsNaN(card.Width)) && !(Math.Abs(width - card.Width) < .5)) card.Width = width;
+        if (card == null || grid.ColumnDefinitions.Count < 3) return;
+        var (main, rest) = row.IsTransport ? (Transport, Gap) : (Full, None);
+        if (grid.ColumnDefinitions[1].Width != main) grid.ColumnDefinitions[1].Width = main;
+        if (grid.ColumnDefinitions[2].Width != rest) grid.ColumnDefinitions[2].Width = rest;
+        var margin = row.IsTransport ? new Thickness(9, 0, 0, 0) : new Thickness(0);
+        if (card.Margin != margin) card.Margin = margin;
         var background = ModuleColor.For(row.Kind);
         if (!ReferenceEquals(card.Background, background)) card.Background = background;
     }
@@ -142,7 +146,7 @@ public sealed partial class MainWindow : Window
         var slide = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation { From = current, To = target, Duration = TimeSpan.FromMilliseconds(250), EnableDependentAnimation = true, EasingFunction = new Microsoft.UI.Xaml.Media.Animation.ExponentialEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut, Exponent = 5 } };
         Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(slide, Shell); Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(slide, "OpenPaneLength");
         var storyboard = new Microsoft.UI.Xaml.Media.Animation.Storyboard(); storyboard.Children.Add(slide); paneMotion = storyboard;
-        storyboard.Completed += (_, _) => { if (paneMotion != storyboard) return; Shell.OpenPaneLength = target; storyboard.Stop(); paneMotion = null; };
+        storyboard.Completed += (_, _) => { if (paneMotion != storyboard) return; Shell.OpenPaneLength = target; storyboard.Stop(); paneMotion = null; PositionSearch(); };
         storyboard.Begin();
     }
     void UpdateUi() { UpdatePane(); UpdateSidebarGlyph(); Title = ViewModel.Title + " · 旅行规划"; EmptyState.Visibility = ViewModel.HasProject ? Visibility.Collapsed : Visibility.Visible; ItineraryPage.Visibility = ViewModel.HasProject && ViewModel.View == "itinerary" ? Visibility.Visible : Visibility.Collapsed; BudgetPage.Visibility = ViewModel.HasProject && ViewModel.View == "budget" ? Visibility.Visible : Visibility.Collapsed; BookingsPage.Visibility = ViewModel.HasProject && ViewModel.View == "bookings" ? Visibility.Visible : Visibility.Collapsed; ItineraryTab.IsChecked = ViewModel.View == "itinerary"; BudgetTab.IsChecked = ViewModel.View == "budget"; BookingsTab.IsChecked = ViewModel.View == "bookings"; }
