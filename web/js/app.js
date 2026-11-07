@@ -21,6 +21,8 @@ const ICONS = {
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
   menu: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
   back: '<path d="M7 3.5 2.5 8 7 12.5M2.5 8h11"/>',
+  download: '<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/>',
+  tick: '<path d="m3.5 8.5 3 3 6-7"/>',
   system: '<rect x="2" y="2.5" width="12" height="8.5" rx="1.3"/><path d="M6 14h4M8 11v3"/>',
   sun: '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.5v1.4M8 13.1v1.4M1.5 8h1.4M13.1 8h1.4M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/>',
   moon: '<path d="M13.5 9.6A5.8 5.8 0 1 1 6.4 2.5a4.6 4.6 0 0 0 7.1 7.1z"/>',
@@ -110,6 +112,9 @@ const area = (k, v, a = '') => `<textarea data-k="${k}" rows="3" ${a}>${esc(v ??
 const tog = (k, v, label) => `<label class="toggle"><input type="checkbox" data-k="${k}" data-t="bool" data-re ${v ? 'checked' : ''}><span>${esc(label)}</span></label>`;
 const row = (cls, ...cells) => `<div class="frow ${cls}">${cells.join('')}</div>`;
 const sec = (key, title, body, actions = '') => `<section class="section${key.startsWith('leg-') && key !== 'legs-add' ? ' leg-sec' : ''}" data-sec="${esc(key)}">${title ? `<h4>${esc(title)}</h4>` : ''}${body}${actions ? `<div class="sec-actions">${actions}</div>` : ''}</section>`;
+const longDate = v => `${v.slice(0, 4)}年${+v.slice(5, 7)}月${+v.slice(8, 10)}日 ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(v + 'T00:00:00Z').getUTCDay()]}`;
+// A date field backed by a hidden input (so sync() reads it like any other field) and the calendar below.
+const dateField = (k, v, clearable) => `<span class="dp"><input type="hidden" data-k="${k}" value="${esc(v || '')}"><button type="button" class="dp-btn${v ? '' : ' empty'}" data-dp="${k}" ${clearable ? 'data-clear' : ''}>${icon('calendar')}<span>${v ? longDate(v) : '选择日期'}</span>${icon('chev')}</button></span>`;
 const act = (a, label, extra = '') => `<button type="button" class="btn" data-act="${a}" ${extra}>${esc(label)}</button>`;
 
 function renderForm(first = false) {
@@ -158,6 +163,7 @@ function openDialog(f) {
   setTimeout(() => { const el = $('[autofocus]', dlg); if (el && !narrow()) el.focus(); }, 40);
 }
 function closeDialog() {
+  closePicker(true); closeMenu(true);
   if (!dlg.open) { form = null; return Promise.resolve(); }
   // A second close (double Esc, Esc then 取消) joins the running exit instead of restarting it.
   if (closing) return closing;
@@ -189,9 +195,16 @@ function applyTheme() {
   const dark = t === 'Dark' || (t === 'System' && matchMedia('(prefers-color-scheme: dark)').matches);
   $('meta[name="theme-color"]').content = dark ? '#17191d' : '#f2f5f9';
 }
+const THEMES = [['System', '跟随系统', 'system'], ['Light', '浅色', 'sun'], ['Dark', '深色', 'moon']];
 function setTheme(t) {
   S.pref.set('theme', t);
   if (document.startViewTransition && Motion.on) document.startViewTransition(applyTheme); else applyTheme();
+  // Keep the header's appearance button showing the current choice.
+  const b = $('[data-act="theme"]'); if (b) b.innerHTML = icon(THEMES.find(x => x[0] === t)[2]);
+}
+function themeMenu(anchor) {
+  const cur = S.pref.get('theme', 'System');
+  menu(anchor, THEMES.map(([v, l, ic]) => ({ label: l, icon: ic, checked: v === cur, run: () => setTheme(v) })));
 }
 
 // ---------- Projects & persistence ----------
@@ -321,7 +334,8 @@ function renderHead() {
   $('#head').innerHTML = `<button class="btn ghost icon" data-act="home" title="返回首页" aria-label="返回首页">${icon('back')}</button>
     <div class="titles"><h1>${esc(p.name)}</h1><span class="caption" id="save-status">${esc(dateRange(p))} · ${esc(statusText())}</span></div>`;
   $('#head-actions').innerHTML = `<div class="history"><button class="btn ghost icon" data-act="undo" title="撤销 Ctrl+Z" aria-label="撤销" ${s.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button class="btn ghost icon" data-act="redo" title="重做 Ctrl+Y" aria-label="重做" ${s.redo.length ? '' : 'disabled'}>${icon('redo')}</button></div>
-    <button class="btn wide" data-act="settings">${icon('gear')}项目设置</button><button class="btn" data-act="more" aria-haspopup="menu">更多 ${icon('chev').replace('class="i"', 'class="i chev"')}</button>`;
+    <button class="btn ghost icon" data-act="theme" title="外观：浅色 / 深色" aria-label="切换外观" aria-haspopup="menu">${icon(THEMES.find(x => x[0] === S.pref.get('theme', 'System'))[2])}</button>
+    <button class="btn" data-act="settings" title="项目设置">${icon('gear')}<span class="lbl">项目设置</span></button><button class="btn accent" data-act="more" aria-haspopup="menu">${icon('download')}<span class="lbl">导出</span>${icon('chev').replace('class="i"', 'class="i chev"')}</button>`;
   const sticky = $('#sticky'); if (sticky) main().style.setProperty('--sticky-h', sticky.offsetHeight + 'px');
 }
 // The segmented control's thumb slides under the selected tab.
@@ -343,7 +357,7 @@ const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周�
 const week = d => WEEK[new Date(d + 'T00:00:00Z').getUTCDay()];
 const md = d => `${+d.slice(5, 7)}月${+d.slice(8, 10)}日`;
 const KIND = { activity: '景点活动', transport: '交通', stay: '住宿', meal: '餐饮', note: '备注', checklist: '清单' };
-const ENTER = { itinerary: '.rail, .day-head, .module, .empty-day, .modules-foot, .no-days', budget: '.section-title, .stat, .notes-line, .warn-line, .chart-card, .detail-card', bookings: '.section-title, .filters, .book-row, .book-empty' };
+const ENTER = { itinerary: '.rail, .day-head, .module, .empty-day, .modules-foot, .no-days', budget: '.section-title, .warn-line, .stat, .chart-card, .detail-card', bookings: '.section-title, .table' };
 function renderView(mode = 'flip') {
   const view = $('#view'); if (!view || !state.project) return;
   const sc = main(), top = sc.scrollTop, list = $('.rail-list', view), left = list?.scrollLeft ?? 0, listTop = list?.scrollTop ?? 0;
@@ -414,14 +428,14 @@ function moduleCard(p, d, b, i, count) {
   const badge = M.hasBooking(b) && (b.booking === 'booked' || b.booking === 'pending') ? `<span class="badge ${b.booking}">${M.bookings[b.booking]}</span>` : '';
   const fs = facts(b), time = M.schedule(b);
   return `<div class="module" data-id="${b.id}" data-type="${b.type}">
-    <div class="m-time${time ? '' : ' none'}">${time ? time.split(' — ').map(t => `<span>${esc(t)}</span>`).join('') : '未定时间'}</div>
+    <div class="m-time">${time ? time.split(' — ').map(t => `<span>${esc(t)}</span>`).join('') : ''}</div>
     <div class="m-node"><span>${icon(b.type)}</span></div>
-    <article class="card" data-act="item-edit" data-ctx="module" data-id="${b.id}" tabindex="0">
+    <article class="card" data-act="item-edit" data-ctx="module" data-id="${b.id}" tabindex="0"><div class="card-body">
       <div class="card-top"><span class="kind">${b.type === 'stay' ? esc(b.action) : KIND[b.type]}</span><h3>${esc(M.title(b))}</h3>${badge}</div>
       ${b.type === 'transport' ? `<div class="legs">${legRows(p, b)}</div>` : ''}
       ${fs.length ? `<div class="facts">${fs.map(([l, t]) => `<span>${l}</span><p>${t}</p>`).join('')}</div>` : ''}
-      ${b.type === 'checklist' && b.checks.length ? `<div class="checks">${b.checks.map((c, k) => `<label class="check"><input type="checkbox" data-act="check" data-id="${b.id}" data-i="${k}" ${c.done ? 'checked' : ''}><span>${esc(c.text)}</span></label>`).join('')}</div>` : ''}
-      <div class="card-foot"><button class="btn ghost sm icon mv" data-act="up" data-id="${b.id}" title="上移" aria-label="上移" ${i > 0 ? '' : 'disabled'}>${icon('up')}</button><button class="btn ghost sm icon mv" data-act="down" data-id="${b.id}" title="下移" aria-label="下移" ${i < count - 1 ? '' : 'disabled'}>${icon('down')}</button><button class="btn ghost sm icon" data-act="item-menu" data-id="${b.id}" title="更多操作" aria-label="更多操作">${icon('more')}</button><button class="btn ghost sm icon drag-handle" data-drag="${b.id}" title="拖动排序，或拖到左侧的某一天" aria-label="拖动">${icon('grip')}</button></div>
+      ${b.type === 'checklist' && b.checks.length ? `<div class="checks">${b.checks.map((c, k) => `<label class="check"><input type="checkbox" data-act="check" data-id="${b.id}" data-i="${k}" ${c.done ? 'checked' : ''}><span>${esc(c.text)}</span></label>`).join('')}</div>` : ''}</div>
+      <div class="card-foot"><button class="text-action" data-act="item-edit" data-id="${b.id}">编辑</button><button class="text-action mv" data-act="up" data-id="${b.id}" ${i > 0 ? '' : 'disabled'}>上移</button><button class="text-action mv" data-act="down" data-id="${b.id}" ${i < count - 1 ? '' : 'disabled'}>下移</button><button class="text-action" data-act="item-menu" data-id="${b.id}">更多</button><button class="text-action drag-handle" data-drag="${b.id}" data-tip="拖动排序，或拖到左侧的某一天">${icon('grip')}拖动</button></div>
     </article></div>`;
 }
 const stripSig = p => p.settings.dayStart + p.days.map(x => x.id + x.date + x.city + x.items.length).join('|');
@@ -453,18 +467,21 @@ function pulse(id) {
 
 // ---------- Bookings ----------
 function bookingsView() {
-  const p = state.project;
-  const rows = M.entries(p).filter(({ item: b }) => (b.booking === 'pending' || b.booking === 'booked') && (!state.filterType || b.type === state.filterType) && (!state.filterStatus || b.booking === state.filterStatus));
+  const p = state.project, all = M.entries(p).filter(({ item: b }) => b.booking === 'pending' || b.booking === 'booked');
+  const rows = all.filter(({ item: b }) => (!state.filterType || b.type === state.filterType) && (!state.filterStatus || b.booking === state.filterStatus));
+  const pending = all.filter(e => e.item.booking === 'pending').length;
   const filter = (k, v, opts, label) => `<label class="field">${sel('', v, opts, `data-filter="${k}" aria-label="${label}"`)}</label>`;
-  return `<div class="section-title"><h2>预订</h2><span class="caption">${rows.length} 项</span></div>
-    <div class="filters">${filter('type', state.filterType, [['', '全部类别'], ...Object.entries(M.types)], '类别')}${filter('status', state.filterStatus, [['', '全部状态'], ['pending', '待预订'], ['booked', '已预订']], '状态')}</div>
-    <div class="book-list">${rows.length ? rows.map(({ day, item: b }) => bookRow(day, b)).join('') : '<div class="panel book-empty">没有符合条件的预订。<br>在模块中把预订状态设为“待预订”或“已预订”后，会显示在这里。</div>'}</div>`;
+  return `<div class="section-title"><div><h2>预订</h2><p class="caption">已预订 ${all.length - pending} 项 · 待预订 ${pending} 项</p></div>
+      <div class="filters">${filter('type', state.filterType, [['', '全部类别'], ...Object.entries(M.types)], '类别')}${filter('status', state.filterStatus, [['', '全部状态'], ['pending', '待预订'], ['booked', '已预订']], '状态')}</div></div>
+    <div class="panel table"><div class="t-head"><span>日期</span><span>类别</span><span>事项</span><span>状态</span><span></span></div>
+      <div class="book-list">${rows.length ? rows.map(({ day, item: b }) => bookRow(day, b)).join('') : '<div class="book-empty">没有符合条件的预订。<br>在模块中把预订状态设为“待预订”或“已预订”后，会显示在这里。</div>'}</div></div>`;
 }
 function bookRow(day, b) {
   const summary = bookingSummary(b);
-  return `<div class="panel book-row" data-id="${b.id}"><div class="when"><b>${md(day.date)}</b><span>${M.types[b.type]}</span></div>
+  return `<div class="book-row" data-id="${b.id}"><div class="when"><b>${md(day.date)}</b><span>${week(day.date)}</span></div><span class="type-chip" style="--tc:var(--c-${b.type})">${KIND[b.type]}</span>
     <div class="main"><div class="name">${esc(M.title(b))}</div>${b.reservation ? `<div class="res">${esc(b.reservation)}</div>` : ''}${summary ? `<div class="det">${summary}</div>` : ''}</div>
-    <div class="acts"><button class="btn status-btn ${b.booking}" data-act="booking-toggle" data-id="${b.id}" title="点击切换预订状态"><span class="status">${M.bookings[b.booking]}</span></button><button class="btn ghost icon" data-act="goto" data-day="${day.id}" data-id="${b.id}" title="编辑" aria-label="编辑">${icon('edit')}</button></div></div>`;
+    <div class="st"><button class="btn status-btn ${b.booking}" data-act="booking-toggle" data-id="${b.id}" data-tip="点击切换为“${b.booking === 'booked' ? '待预订' : '已预订'}”"><span class="status">${M.bookings[b.booking]}</span></button></div>
+    <div class="acts"><button class="btn ghost sm" data-act="goto" data-day="${day.id}" data-id="${b.id}">${icon('edit')}编辑</button></div></div>`;
 }
 
 // ---------- Budget ----------
@@ -473,59 +490,87 @@ function budgetData() {
   const toRmb = r => r.currency === 'CNY' ? r.amount : Object.hasOwn(rates, r.currency) ? M.round(r.amount * rates[r.currency]) : null;
   const original = s => Object.entries(s.currencies).map(([c, v]) => `${c} ${n2(v)}`).join('\n');
   const cats = TYPE_KEYS.map(t => { const s = M.sum(p, rows.filter(r => r.type === t)); return { t, label: M.types[t], total: s.total, original: original(s), items: rows.filter(r => r.type === t) }; });
-  const days = p.days.map(d => { const s = M.sum(p, rows.filter(r => r.date === d.date)); return { label: md(d.date) + ' · ' + d.city, date: d.date, total: s.total, original: original(s) }; });
+  const days = p.days.map(d => { const s = M.sum(p, rows.filter(r => r.date === d.date)); return { label: `DAY ${M.dayNumber(p, d)} · ${md(d.date)} · ${d.city}`, date: d.date, total: s.total, original: original(s) }; });
   return { p, rows, total, cats, days, toRmb };
+}
+// Tooltip text: a heading line, then the amounts in their original currencies.
+const tipText = (label, original, extra = '') => esc([label, extra, original || '暂无费用'].filter(Boolean).join('\n'));
+// Rounds the axis maximum up to a readable step (1, 2, 2.5, 5 × 10ⁿ) so tick labels are clean numbers.
+function niceMax(v) {
+  if (v <= 0) return 100;
+  const step = v / 4, mag = 10 ** Math.floor(Math.log10(step)), n = step / mag;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag * 4;
+}
+function barChart(days) {
+  const max = niceMax(Math.max(0, ...days.map(d => d.total || 0)));
+  const every = Math.max(1, Math.ceil(days.length / 12));
+  const tick = v => v >= 10000 ? (v / 10000).toFixed(v % 10000 ? 1 : 0) + '万' : Math.round(v).toLocaleString('en-US');
+  return `<div class="barchart"><div class="bc-axis">${[4, 3, 2, 1, 0].map(i => `<span style="top:${(4 - i) * 25}%">${tick(max * i / 4)}</span>`).join('')}</div>
+    <div class="bc-plot"><div class="bc-grid">${'<i></i>'.repeat(5)}</div>
+      <div class="bc-bars">${days.map(d => `<div class="bc-col" data-tip="${tipText(d.label, d.original, d.total ? '合计 ¥' + n2(d.total) : '')}">${d.total ? `<i style="height:${Math.max(1.5, d.total / max * 100)}%"></i>` : ''}</div>`).join('')}</div></div>
+    <div class="bc-x">${days.map((d, i) => `<span>${i % every === 0 ? d.date.slice(5) : ''}</span>`).join('')}</div></div>`;
 }
 function budgetView() {
   const { p, rows, total, cats, days, toRmb } = budgetData(), limit = p.settings.money.budget;
   const left = limit !== null && total.total !== null ? M.round(limit - total.total) : null;
-  const used = limit && total.total !== null ? Math.min(1, total.total / limit) : null;
+  const used = limit && total.total !== null ? total.total / limit : null;
   const sum = cats.reduce((s, c) => s + (c.total || 0), 0);
   let ring;
   if (!rows.length) ring = '<div class="chart-msg">添加金额后显示费用占比</div>';
-  else if (total.total === null) ring = '<div class="chart-msg">补全汇率后显示图表</div>';
-  else if (sum <= 0) ring = '<div class="chart-msg">添加金额后显示费用占比</div>';
+  else if (total.total === null || sum <= 0) ring = `<div class="chart-msg">${total.total === null ? '补全汇率后显示图表' : '添加金额后显示费用占比'}</div>`;
   else {
-    const R = 62, W = 20, C = 2 * Math.PI * R, size = 2 * R + W + 4; let off = 0;
-    const segs = cats.filter(c => c.total > 0).map(c => { const len = c.total / sum * C, s = off; off += len; return `<circle class="seg" cx="${size / 2}" cy="${size / 2}" r="${R}" fill="none" stroke="var(--c-${c.t})" stroke-width="${W}" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-s}" data-len="${len}" data-c="${C}" transform="rotate(-90 ${size / 2} ${size / 2})"><title>${esc(c.label + '\n' + c.original)}</title></circle>`; }).join('');
-    ring = `<div class="ring-wrap"><svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="费用分类">${segs}<text x="${size / 2}" y="${size / 2 - 6}" text-anchor="middle" font-size="11">合计</text><text class="big" x="${size / 2}" y="${size / 2 + 15}" text-anchor="middle" font-size="16" font-weight="700">¥${Math.round(sum).toLocaleString('en-US')}</text></svg>
-      <div class="legend">${cats.filter(c => c.items.length).map(c => `<div class="legend-row" title="${esc(c.label + '\n' + c.original)}"><i style="background:var(--c-${c.t})"></i><span>${c.label}</span><span>${c.total === null ? '汇率待填写' : `¥${n2(c.total)} · ${(c.total / sum * 100).toFixed(0)}%`}</span></div>`).join('')}</div></div>`;
+    const R = 64, W = 22, C = 2 * Math.PI * R, size = 2 * R + W + 4; let off = 0;
+    const segs = cats.filter(c => c.total > 0).map(c => { const len = c.total / sum * C, s = off; off += len; return `<circle class="arc" cx="${size / 2}" cy="${size / 2}" r="${R}" fill="none" stroke="var(--c-${c.t})" stroke-width="${W}" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-s}" data-len="${len}" data-c="${C}" transform="rotate(-90 ${size / 2} ${size / 2})" data-tip="${tipText(c.label, c.original, `¥${n2(c.total)} · ${(c.total / sum * 100).toFixed(1)}%`)}"></circle>`; }).join('');
+    ring = `<div class="ring-wrap"><svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="费用分类">${segs}<text x="${size / 2}" y="${size / 2 - 7}" text-anchor="middle" font-size="12">合计</text><text class="big" x="${size / 2}" y="${size / 2 + 15}" text-anchor="middle" font-size="18" font-weight="700">¥${Math.round(sum).toLocaleString('en-US')}</text></svg>
+      <div class="legend">${cats.filter(c => c.items.length).map(c => `<div class="legend-row" data-tip="${tipText(c.label, c.original)}"><i style="background:var(--c-${c.t})"></i><span>${c.label}</span><b>${c.total === null ? '汇率待填写' : '¥' + n2(c.total)}</b><span class="pct">${c.total === null ? '' : (c.total / sum * 100).toFixed(0) + '%'}</span></div>`).join('')}</div></div>`;
   }
-  const groups = cats.filter(c => c.items.length).map(c => `<div class="detail-group"><div class="detail-head" title="${esc(c.original)}"><span>${c.label}</span><span>${rmb(c.total)}</span></div>
-      ${c.items.map(r => `<div class="detail-item" title="${esc(r.currency + ' ' + n2(r.amount))}"><span class="d">${md(r.date)}</span><span>${esc(r.name || M.types[r.type])}</span><span>${rmb(toRmb(r))}</span></div>`).join('')}</div>`).join('');
+  const groups = cats.filter(c => c.items.length).map(c => `<div class="detail-group"><div class="detail-head" data-tip="${tipText(c.label, c.original)}"><span><i style="background:var(--c-${c.t})"></i>${c.label}</span><span>${rmb(c.total)}</span></div>
+      ${c.items.map(r => `<div class="detail-item" data-tip="${tipText(r.name || M.types[r.type], r.currency + ' ' + n2(r.amount))}"><span class="d">${md(r.date)}</span><span>${esc(r.name || M.types[r.type])}</span><span>${rmb(toRmb(r))}</span></div>`).join('')}</div>`).join('');
   const cur = Object.entries(total.currencies);
-  return `<div class="section-title"><h2>预算</h2><button class="btn" data-act="settings">${icon('gear')}预算及汇率</button></div>
-    <div class="stats"><div class="panel stat"><span class="caption">计划费用 · 人民币</span><strong>${rmb(total.total)}</strong>${used !== null ? `<div class="meter"><i class="${left < 0 ? 'over' : ''}" style="width:${used * 100}%"></i></div>` : ''}</div>
-      <div class="panel stat"><span class="caption">预算上限 · 人民币</span><strong>${limit === null ? '未设置' : rmb(limit)}</strong></div>
-      <div class="panel stat"><span class="caption">剩余预算 · 人民币</span><strong class="${left !== null && left < 0 ? 'over' : ''}">${left === null ? '—' : rmb(left)}</strong></div></div>
-    <p class="notes-line"><span>${cur.length ? '原币合计：' + esc(cur.map(([c, v]) => `${c} ${n2(v)}`).join('  ·  ')) : '暂无费用'}</span><span>将鼠标移到图表或金额上可查看原币明细</span></p>
+  return `<div class="section-title"><div><h2>预算</h2><p class="caption">${cur.length ? '原币合计：' + esc(cur.map(([c, v]) => `${c} ${n2(v)}`).join('  ·  ')) : '还没有填写任何金额'}</p></div><button class="btn" data-act="settings">${icon('gear')}预算及汇率</button></div>
     ${total.missing.length ? `<p class="warn-line">缺少 ${esc(total.missing.join('、'))} 兑人民币汇率，请在“预算及汇率”中填写。</p>` : ''}
-    <div class="charts"><div class="panel chart-card"><h3>费用分类</h3><div class="chart-body">${ring}</div></div>
-      <div class="panel chart-card"><h3>每日费用</h3><div class="chart-body">${!rows.length ? '<div class="chart-msg">添加金额后显示每日费用</div>' : total.total === null ? '<div class="chart-msg">补全汇率后显示图表</div>' : '<svg class="bars" id="bars"></svg>'}
-        <div class="day-list">${days.map(x => `<div title="${esc(x.original || '暂无费用')}"><span>${esc(x.label)}</span><span>${rmb(x.total)}</span></div>`).join('')}</div></div></div></div>
-    ${groups ? `<div class="panel detail-card"><h3>费用明细</h3>${groups}</div>` : ''}`;
+    <div class="stats"><div class="panel stat"><span class="stat-label">计划费用</span><strong>${rmb(total.total)}</strong>${used !== null ? `<div class="meter"><i class="${used > 1 ? 'over' : ''}" style="width:${Math.min(1, used) * 100}%"></i></div><span class="caption">已用预算 ${(used * 100).toFixed(0)}%</span>` : '<span class="caption">人民币</span>'}</div>
+      <div class="panel stat"><span class="stat-label">预算上限</span><strong>${limit === null ? '未设置' : rmb(limit)}</strong><span class="caption">人民币</span></div>
+      <div class="panel stat"><span class="stat-label">剩余预算</span><strong class="${left !== null && left < 0 ? 'over' : ''}">${left === null ? '—' : rmb(left)}</strong><span class="caption">${left !== null && left < 0 ? '已超出预算' : '人民币'}</span></div></div>
+    <div class="charts"><div class="panel chart-card"><div class="panel-head"><h3>费用分类</h3></div><div class="chart-body">${ring}</div></div>
+      <div class="panel chart-card"><div class="panel-head"><h3>每日费用</h3><span class="caption">人民币</span></div><div class="chart-body">${!rows.length ? '<div class="chart-msg">添加金额后显示每日费用</div>' : total.total === null ? '<div class="chart-msg">补全汇率后显示图表</div>' : barChart(days)}</div></div></div>
+    ${groups ? `<div class="panel detail-card"><div class="panel-head"><h3>费用明细</h3><span class="caption">人民币</span></div><div class="detail-body">${groups}</div></div>` : ''}`;
 }
-// Daily bar chart drawn at the measured width; on first show bars grow and ring segments sweep in.
+// Entrance animations for the budget charts: bars grow from the axis, ring segments sweep in.
 function drawCharts(animate) {
-  const svg = $('#bars');
-  if (svg) {
-    const { days } = budgetData(), w = Math.max(200, svg.clientWidth), h = 220, left = 44, plotW = w - left - 4, plotH = h - 30;
-    const max = Math.max(1, ...days.map(d => d.total || 0)), step = plotW / Math.max(1, days.length), bw = Math.max(2, Math.min(28, step * .56));
-    let out = '';
-    for (let i = 0; i <= 4; i++) { const y = 6 + plotH * i / 4; out += `<line x1="${left}" x2="${w}" y1="${y}" y2="${y}"/><text x="${left - 8}" y="${y + 3}" text-anchor="end">${Math.round(max * (4 - i) / 4).toLocaleString('en-US')}</text>`; }
-    const every = Math.max(1, Math.ceil(days.length / 10));
-    days.forEach((d, i) => {
-      const bh = Math.max(d.total ? 2 : 0, (d.total || 0) / max * plotH), x = left + step * i;
-      out += `<rect class="hit" x="${x}" y="6" width="${Math.max(1, step)}" height="${plotH}" rx="6"><title>${esc(d.label + '\n' + (d.original || '暂无费用'))}</title></rect>`;
-      if (bh) out += `<rect class="bar" x="${x + (step - bw) / 2}" y="${6 + plotH - bh}" width="${bw}" height="${bh}" rx="${Math.min(5, bw / 3)}" style="pointer-events:none"/>`;
-      if (i % every === 0) out += `<text x="${x + step / 2}" y="${h - 4}" text-anchor="middle">${d.date.slice(5)}</text>`;
-    });
-    svg.setAttribute('viewBox', `0 0 ${w} ${h}`); svg.innerHTML = out;
-    if (animate) $$('rect.bar', svg).forEach((b, i) => Motion.play(b, [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }], { duration: 600, delay: 120 + Math.min(i, 16) * 30, fill: 'backwards' }));
-  }
-  if (animate) $$('.ring circle.seg').forEach((c, i) => { const len = +c.dataset.len, C = +c.dataset.c; Motion.play(c, [{ strokeDasharray: `0 ${C}` }, { strokeDasharray: `${len} ${C - len}` }], { duration: 700, delay: 120 + i * 80, fill: 'backwards' }); });
-  if (animate) $$('.meter i').forEach(m => Motion.play(m, [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 800, delay: 150, fill: 'backwards' }));
+  if (!animate) return;
+  $$('.bc-col i').forEach((b, i) => Motion.play(b, [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }], { duration: 640, delay: 120 + Math.min(i, 16) * 35, fill: 'backwards' }));
+  $$('.ring circle.arc').forEach((c, i) => { const len = +c.dataset.len, C = +c.dataset.c; Motion.play(c, [{ strokeDasharray: `0 ${C}` }, { strokeDasharray: `${len} ${C - len}` }], { duration: 700, delay: 120 + i * 80, fill: 'backwards' }); });
+  $$('.meter i').forEach(m => Motion.play(m, [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 800, delay: 150, fill: 'backwards' }));
 }
+
+// ---------- Tooltip ----------
+// Appears at once under the pointer (no browser title delay) for anything with data-tip.
+const tip = Object.assign(document.createElement('div'), { id: 'tip', role: 'tooltip' });
+document.body.append(tip);
+let tipFor = null, tipTimer;
+function showTip(el, x, y) {
+  if (tipFor !== el) {
+    const [head, ...lines] = el.getAttribute('data-tip').split('\n');
+    tip.innerHTML = `<b>${esc(head)}</b>${lines.map(l => `<span>${esc(l)}</span>`).join('')}`;
+    tipFor = el;
+  }
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.transform = `translate(${Math.min(innerWidth - w - 8, x + 14)}px, ${y + h + 22 > innerHeight ? y - h - 12 : y + 18}px)`;
+  tip.classList.add('show');
+}
+function hideTip() { tipFor = null; tip.classList.remove('show'); }
+document.addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch' || drag) return;
+  const el = e.target.closest?.('[data-tip]');
+  if (el) showTip(el, e.clientX, e.clientY); else if (tipFor) hideTip();
+}, { passive: true });
+document.addEventListener('pointerdown', e => {
+  hideTip();
+  const el = e.pointerType === 'touch' && e.target.closest?.('[data-tip]');
+  if (el && !el.matches('button')) { showTip(el, e.clientX, e.clientY - 40); clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 2500); }
+}, { passive: true });
+document.addEventListener('scroll', hideTip, { capture: true, passive: true });
 let resizeTimer;
 addEventListener('resize', () => { closeMenu(); clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (state.view === 'budget') drawCharts(false); const s = $('#sticky'); if (s) main().style.setProperty('--sticky-h', s.offsetHeight + 'px'); }, 120); });
 
@@ -611,7 +656,7 @@ function itemForm() {
     const i = b.bookingInfo;
     body += sec('booking', '预订与预约', row('c2', fld('预订状态', sel('booking', b.booking, Object.entries(M.bookings))), fld('预订平台 / 商家', txt('bookingInfo.provider', i.provider, 'maxlength="200"'), '如 携程、酒店官网')) +
       row('c2', fld('确认号 / 订单号', txt('bookingInfo.confirmation', i.confirmation, 'maxlength="100"')), fld('联系方式', txt('bookingInfo.contact', i.contact, 'maxlength="200"'), '电话或邮箱')) +
-      row('c2', fld('取消 / 付款截止', `<input type="date" data-k="bookingInfo.deadline" value="${esc(i.deadline)}">`, '可留空'), fld('预订链接', txt('bookingInfo.link', i.link, 'maxlength="1000" inputmode="url" placeholder="https://…"'))) +
+      row('c2', fld('取消 / 付款截止', dateField('bookingInfo.deadline', i.deadline, true), '可留空'), fld('预订链接', txt('bookingInfo.link', i.link, 'maxlength="1000" inputmode="url" placeholder="https://…"'))) +
       row('', fld('预约说明', area('reservation', b.reservation, 'maxlength="1000"'))));
   }
   body += sec('notes', '备注', row('', fld('备注', area('notes', b.notes))));
@@ -729,7 +774,7 @@ function openDay(day) {
   const last = p.days.at(-1);
   const data = day ? { date: day.date, city: day.city, notes: day.notes } : { date: last ? M.addDays(last.date, 1) : today(), city: '', notes: '' };
   openDialog({ narrow: true, data, id: day?.id ?? null, render: () => ({ title: day ? '编辑行程日' : '新增行程日',
-    body: sec('day', '行程日', row('', fld('日期', `<input type="date" data-k="date" value="${esc(form.data.date)}">`)) + row('', fld('当天城市', txt('city', form.data.city, 'maxlength="200" autofocus'))) + row('', fld('备注', area('notes', form.data.notes)))),
+    body: sec('day', '行程日', row('', fld('日期', dateField('date', form.data.date, false))) + row('', fld('当天城市', txt('city', form.data.city, 'maxlength="200" autofocus'))) + row('', fld('备注', area('notes', form.data.notes)))),
     foot: formFoot() }), save: saveDay });
 }
 function saveDay() {
@@ -870,11 +915,19 @@ addEventListener('drop', e => {
 
 // ---------- Menus (MenuFlyout) ----------
 let menuAnchor = null;
+// Menus and the calendar must show above an open modal dialog, which sits in the browser's top layer
+// (the 已用地点 menu used to render behind it). While a modal is open everything outside it is inert,
+// so the layer goes inside the dialog; as a popover it is promoted to the top layer itself and placed
+// against the viewport, unaffected by the dialog's own transform or overflow.
+function floatLayer(el) {
+  (dlg.open ? dlg : document.body).append(el);
+  if (el.showPopover) { el.popover = 'manual'; el.showPopover(); }
+}
 function menu(anchor, items, point) {
   closeMenu(true); menuAnchor = anchor; anchor?.setAttribute('aria-expanded', 'true');
   const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
-  m.innerHTML = items.map((x, i) => x === '-' ? '<hr>' : `<button role="menuitem" data-i="${i}" class="${x.danger ? 'danger' : ''}" ${x.disabled ? 'disabled' : ''}>${esc(x.label)}</button>`).join('');
-  document.body.append(m);
+  m.innerHTML = items.map((x, i) => x === '-' ? '<hr>' : `<button role="${x.checked === undefined ? 'menuitem' : 'menuitemradio'}" data-i="${i}" class="${x.danger ? 'danger' : ''}${x.checked ? ' on' : ''}" ${x.checked !== undefined ? `aria-checked="${x.checked}"` : ''} ${x.disabled ? 'disabled' : ''}>${x.icon ? icon(x.icon) : ''}<span>${esc(x.label)}</span>${x.checked ? icon('tick') : ''}</button>`).join('');
+  floatLayer(m);
   const w = m.offsetWidth, h = m.offsetHeight, r = point ? { left: point.x, right: point.x, top: point.y, bottom: point.y } : anchor.getBoundingClientRect();
   const up = r.bottom + h + 8 > innerHeight && r.top - h - 4 > 0;
   m.style.left = Math.max(8, Math.min(innerWidth - w - 8, point ? r.left : r.right - w)) + 'px';
@@ -888,8 +941,7 @@ function closeMenu(instant) {
   for (const m of $$('.menu')) { if (instant || !Motion.on) m.remove(); else { m.style.pointerEvents = 'none'; Motion.play(m, [{ opacity: 1 }, { opacity: 0 }], { duration: 100, fill: 'forwards' }).then(() => m.remove()); } }
 }
 function moreMenu(anchor) {
-  menu(anchor, [...(narrow() ? [{ label: '项目设置', run: () => openProject(false) }, '-'] : []),
-    { label: '导出日历 (.ics)', run: exportCalendar }, '-', { label: '导出 .trip 文件（Windows 版可打开）', run: () => exportTrip(state.project) }]);
+  menu(anchor, [{ label: '导出日历 (.ics)', run: exportCalendar }, { label: '导出 .trip 文件（Windows 版可打开）', run: () => exportTrip(state.project) }]);
 }
 function projectMenu(anchor, id, point) {
   const rec = state.records.find(r => r.id === id); if (!rec) return;
@@ -932,6 +984,69 @@ function blankMenu(point) {
   menu(null, [{ label: '添加模块', run: newModule }, { label: '撤销', disabled: !session().undo.length, run: () => history(true) }], point);
 }
 
+// ---------- Date picker ----------
+// Replaces the browser's date popup with a calendar in the app's style: a bordered panel, Monday-first
+// weeks, today and the chosen day highlighted, sliding month changes, and 今天 / 清除 buttons.
+let dp = null;
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+function dpGrid(y, m, value) {
+  const first = new Date(y, m, 1), start = new Date(y, m, 1 - (first.getDay() + 6) % 7), t = today();
+  let html = '';
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i), v = ymd(d);
+    html += `<button type="button" data-day="${v}" class="${d.getMonth() !== m ? 'out' : ''}${v === t ? ' today' : ''}${v === value ? ' sel' : ''}">${d.getDate()}</button>`;
+  }
+  return html;
+}
+function dpRender(dir = 0) {
+  const { pop, y, m, input } = dp;
+  $('.dp-title', pop).textContent = `${y}年${m + 1}月`;
+  const grid = $('.dp-grid', pop); grid.innerHTML = dpGrid(y, m, input.value);
+  if (dir) Motion.play(grid, [{ opacity: 0, transform: `translateX(${dir * 22}px)` }, { opacity: 1, transform: 'none' }], { duration: 300 });
+}
+function openPicker2(btn) {
+  if (dp?.btn === btn) return closePicker();
+  closePicker(true); closeMenu(true);
+  const input = btn.previousElementSibling, base = input.value ? new Date(input.value + 'T00:00:00') : new Date();
+  const pop = document.createElement('div'); pop.className = 'dp-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', '选择日期');
+  pop.innerHTML = `<div class="dp-head"><button type="button" class="btn ghost sm icon" data-nav="-1" aria-label="上个月">${icon('left')}</button><b class="dp-title"></b><button type="button" class="btn ghost sm icon" data-nav="1" aria-label="下个月">${icon('right')}</button></div>
+    <div class="dp-week">${'一二三四五六日'.split('').map(x => `<span>${x}</span>`).join('')}</div><div class="dp-grid"></div>
+    <div class="dp-foot">${btn.hasAttribute('data-clear') ? '<button type="button" class="btn sm" data-pick="">清除</button>' : '<span></span>'}<button type="button" class="btn sm" data-pick="today">今天</button></div>`;
+  floatLayer(pop);
+  dp = { pop, btn, input, y: base.getFullYear(), m: base.getMonth() };
+  dpRender(); btn.classList.add('open');
+  const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, up = r.bottom + h + 8 > innerHeight && r.top - h - 8 > 0;
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
+  pop.style.top = (up ? r.top - h - 6 : r.bottom + 6) + 'px';
+  pop.style.transformOrigin = up ? 'bottom left' : 'top left';
+  Motion.play(pop, [{ opacity: 0, transform: `translateY(${up ? 6 : -6}px) scale(.96)` }, { opacity: 1, transform: 'none' }], { duration: 260 });
+  pop.addEventListener('click', e => {
+    e.stopPropagation();
+    const nav = e.target.closest('[data-nav]'), day = e.target.closest('[data-day]'), pick = e.target.closest('[data-pick]');
+    if (nav) { const n = +nav.dataset.nav; dp.m += n; if (dp.m < 0) { dp.m = 11; dp.y--; } if (dp.m > 11) { dp.m = 0; dp.y++; } dpRender(n); }
+    else if (day) setPicked(day.dataset.day);
+    else if (pick) setPicked(pick.dataset.pick === 'today' ? today() : '');
+  });
+}
+function setPicked(v) {
+  const { input, btn } = dp;
+  input.value = v;
+  btn.classList.toggle('empty', !v); $('span', btn).textContent = v ? longDate(v) : '选择日期';
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  closePicker();
+}
+function closePicker(instant) {
+  if (!dp) return;
+  const { pop, btn } = dp; dp = null; btn.classList.remove('open');
+  if (instant || !Motion.on) pop.remove();
+  else { pop.style.pointerEvents = 'none'; Motion.play(pop, [{ opacity: 1 }, { opacity: 0, transform: 'scale(.98)' }], { duration: 120, fill: 'forwards' }).then(() => pop.remove()); }
+}
+document.addEventListener('click', e => { const b = e.target.closest('.dp-btn'); if (b) { e.preventDefault(); e.stopPropagation(); openPicker2(b); } }, true);
+document.addEventListener('pointerdown', e => { if (dp && !e.target.closest('.dp-pop, .dp-btn')) closePicker(); }, true);
+// Esc closes just the calendar, not the dialog behind it.
+document.addEventListener('keydown', e => { if (dp && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePicker(); } }, true);
+document.addEventListener('scroll', e => { if (dp && !e.target.closest?.('.dp-pop')) closePicker(true); }, true);
+
 // ---------- Drag & drop ----------
 // Pointer events, so mouse, pen and touch all work. A floating copy of the card follows the pointer,
 // the other cards slide aside to show where it will land, and dropping it on a day in the rail moves
@@ -939,10 +1054,13 @@ function blankMenu(point) {
 let drag = null;
 function dragTargets(d) {
   const shift = main().scrollTop - d.scroll0, others = d.list.filter(m => m !== d.mod);
-  const hit = document.elementFromPoint(d.x, d.y)?.closest('.day-btn');
-  const day = hit && hit.dataset.id !== state.dayId ? hit.dataset.id : null;
-  // Insertion index among the other cards, from their positions when the drag began.
-  const to = day ? d.from : others.filter(m => { const r = d.rects.get(m); return r.top - shift + r.height / 2 < d.y; }).length;
+  // Hit-test the rail only when the pointer actually moved.
+  if (d.hx !== d.x || d.hy !== d.y) { d.hx = d.x; d.hy = d.y; const hit = document.elementFromPoint(d.x, d.y)?.closest('.day-btn'); d.hit = hit && hit.dataset.id !== state.dayId ? hit.dataset.id : null; }
+  const day = d.hit;
+  // Insertion index: how many other cards the floating card's centre has passed (positions from when
+  // the drag began, corrected for scrolling), so neighbours move as the card reaches them.
+  const cy = d.r.top + d.gy + d.r.height / 2;
+  const to = day ? d.from : others.filter(m => { const r = d.rects.get(m); return r.top - shift + r.height / 2 < cy; }).length;
   // Only touch the DOM when the drop target changes, not on every pointer move.
   if (day === d.day && to === d.to && d.placed) return;
   d.day = day; d.to = to; d.placed = true;
@@ -952,12 +1070,19 @@ function dragTargets(d) {
     m.style.transform = s ? `translateY(${s}px)` : '';
   });
 }
-function dragScroll() {
+// Runs every frame during a drag: the floating card eases toward the pointer instead of jumping with
+// it, and the page scrolls when the pointer nears the top or bottom edge.
+function dragScroll(now) {
   if (!drag) return;
+  const d = drag, dt = Math.min(48, now - (d.last || now)); d.last = now;
+  const k = Motion.on ? 1 - Math.pow(1 - .28, dt / 16.7) : 1;
+  d.gx += (d.x - d.x0 - d.gx) * k; d.gy += (d.y - d.y0 - d.gy) * k;
+  d.ghost.style.translate = `${d.gx}px ${d.gy}px`;
   const m = main(), topEdge = (parseFloat(m.style.getPropertyValue('--sticky-h')) || 60) + 40;
-  const v = drag.y < topEdge ? -Math.min(18, (topEdge - drag.y) / 3) : drag.y > innerHeight - 50 ? Math.min(18, (drag.y - innerHeight + 50) / 3) : 0;
-  if (v) { m.scrollTop += v; dragTargets(drag); }
-  drag.raf = requestAnimationFrame(dragScroll);
+  const v = d.y < topEdge ? -Math.min(14, (topEdge - d.y) / 4) : d.y > innerHeight - 60 ? Math.min(14, (d.y - innerHeight + 60) / 4) : 0;
+  if (v) m.scrollTop += v;
+  dragTargets(d);
+  d.raf = requestAnimationFrame(dragScroll);
 }
 document.addEventListener('pointerdown', e => {
   const h = e.target.closest('.drag-handle'); if (!h || e.button > 0 || !state.project || drag) return;
@@ -972,17 +1097,15 @@ document.addEventListener('pointerdown', e => {
   mod.classList.add('drag-src'); document.body.classList.add('drag-active');
   try { h.setPointerCapture(e.pointerId); } catch { /* pointer already released */ }
   drag = { id: mod.dataset.id, mod, ghost, list, r, from: list.indexOf(mod), to: list.indexOf(mod), x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
-    rects: new Map(list.map(m => [m, m.getBoundingClientRect()])), step: mod.getBoundingClientRect().height + 12, scroll0: main().scrollTop, day: null };
+    rects: new Map(list.map(m => [m, m.getBoundingClientRect()])), step: mod.getBoundingClientRect().height + 12, scroll0: main().scrollTop, day: null, gx: 0, gy: 0 };
   drag.raf = requestAnimationFrame(dragScroll);
 });
-document.addEventListener('pointermove', e => {
-  if (!drag) return;
-  drag.x = e.clientX; drag.y = e.clientY;
-  drag.ghost.style.translate = `${e.clientX - drag.x0}px ${e.clientY - drag.y0}px`;
-  dragTargets(drag);
-});
+document.addEventListener('pointermove', e => { if (drag) { drag.x = e.clientX; drag.y = e.clientY; } });
 async function endDrag(cancel) {
-  const d = drag; if (!d) return; drag = null;
+  const d = drag; if (!d) return;
+  // The floating card trails the pointer slightly; decide the drop from where the pointer was released.
+  if (!cancel) { d.gx = d.x - d.x0; d.gy = d.y - d.y0; dragTargets(d); }
+  drag = null;
   cancelAnimationFrame(d.raf); document.body.classList.remove('drag-active'); suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
   for (const b of $$('.day-btn.drop')) b.classList.remove('drop');
   const shift = main().scrollTop - d.scroll0, cleanup = () => { d.ghost.remove(); d.mod.classList.remove('drag-src'); for (const m of d.list) m.style.transform = ''; };
@@ -995,8 +1118,11 @@ async function endDrag(cancel) {
   };
   if (!cancel && d.day) {
     const target = M.dayById(state.project, d.day), n = M.dayNumber(state.project, target);
-    Motion.play(d.ghost, [{ opacity: 1 }, { opacity: 0, transform: 'scale(.6)' }], { duration: 200, fill: 'forwards' });
-    await new Promise(r => setTimeout(r, Motion.on ? 180 : 0));
+    // The card shrinks into the day it was dropped on.
+    const br = $(`.day-btn[data-id="${d.day}"]`)?.getBoundingClientRect();
+    if (br) { d.ghost.style.transition = 'translate .3s cubic-bezier(.4,0,.2,1)'; d.ghost.style.translate = `${br.left + br.width / 2 - d.r.left - d.r.width / 2}px ${br.top + br.height / 2 - d.r.top - d.r.height / 2}px`; }
+    d.ghost.getAnimations().forEach(a => a.cancel());
+    await Motion.play(d.ghost, [{ opacity: 1, transform: 'scale(1.02)' }, { opacity: 0, transform: 'scale(.15)' }], { duration: 300, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
     d.ghost.remove();
     const ok = tryApply(p => { const f = findItem(p, d.id), to = M.dayById(p, d.day); M.reanchor(p, f.item, f.day, to); f.day.items.splice(f.index, 1); to.items.push(f.item); });
     if (!ok) cleanup(); else { toast(`已移动到 DAY ${n} · ${target.city}`, { label: '查看', run: () => { selectDay(d.day); setTimeout(() => pulse(d.id), 80); } }); const btn = $(`.day-btn[data-id="${d.day}"]`); if (btn) Motion.play(btn, [{ transform: 'scale(1.06)' }, { transform: 'none' }], { duration: 400 }); }
@@ -1024,6 +1150,7 @@ const ACTIONS = {
   back: () => go(settingsReturn),
   settings: () => openProject(false),
   more: el => moreMenu(el),
+  theme: el => themeMenu(el),
   tab: el => { if (el.dataset.v !== state.view) go(`#/p/${pid()}/${el.dataset.v}`); },
   undo: () => history(true),
   redo: () => history(false),
@@ -1045,8 +1172,11 @@ const ACTIONS = {
     const b = findItem(state.project, id).item;
     if (state.filterStatus && b.booking !== state.filterStatus) { Motion.exit(el.closest('.book-row')).then(() => { const before = rects('.book-row'); renderView('none'); flip('.book-row', before, false); }); return; }
     el.className = `btn status-btn ${b.booking}`;
+    el.dataset.tip = `点击切换为“${b.booking === 'booked' ? '待预订' : '已预订'}”`; hideTip();
     // Restart the pop animation even when the class is already present from an earlier toggle.
     const s = el.querySelector('.status'); s.textContent = M.bookings[b.booking]; s.classList.remove('pop'); void s.offsetWidth; s.classList.add('pop');
+    const all = M.entries(state.project).filter(e => e.item.booking === 'pending' || e.item.booking === 'booked'), pend = all.filter(e => e.item.booking === 'pending').length;
+    const cap = $('.section-title .caption'); if (cap) cap.textContent = `已预订 ${all.length - pend} 项 · 待预订 ${pend} 项`;
   },
   check: el => {
     const id = el.dataset.id, i = +el.dataset.i, done = el.checked;
@@ -1082,7 +1212,7 @@ function moveLeg(i, delta) {
 let suppressClick = false;
 document.addEventListener('click', e => {
   if (suppressClick) { suppressClick = false; e.preventDefault(); return; }
-  if (!e.target.closest('.menu') && !e.target.closest('[data-act="more"],[data-act="item-menu"],[data-act="recall"],[data-act="project-menu"]')) closeMenu();
+  if (!e.target.closest('.menu') && !e.target.closest('[data-act="more"],[data-act="theme"],[data-act="item-menu"],[data-act="recall"],[data-act="project-menu"]')) closeMenu();
   const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
   if (el.dataset.act === 'check') { ACTIONS.check(el); return; }
   // Ticking a checklist item inside a card must not also open the card's editor.
