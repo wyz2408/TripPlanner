@@ -2,12 +2,11 @@
 // Files written here must open unchanged in the Windows app, so validation mirrors the C# rules exactly.
 (function (root, factory) { const api = factory(); if (typeof module === 'object') module.exports = api; else root.TripModel = api; })(globalThis, () => {
 'use strict';
-const VERSION = 5, MAX_BYTES = 10 * 1024 * 1024;
+const VERSION = 5, MAX_BYTES = 10 * 1024 * 1024, utf8 = new TextEncoder();
 const OLD = '该文件版本过旧，当前版本不支持打开。', NEWER = '该文件由更新版本的旅行规划创建，请升级软件后再打开。';
 const types = { activity: '景点与活动', transport: '交通', stay: '住宿', meal: '餐饮', note: '自由备注', checklist: '事项清单' };
 const currencies = { CNY: '人民币', JPY: '日元', GBP: '英镑', USD: '美元', EUR: '欧元', HKD: '港币', NZD: '新西兰元' };
 const zones = ['Asia/Shanghai', 'Asia/Tokyo', 'Europe/London', 'Europe/Paris', 'Asia/Singapore', 'America/New_York', 'America/Los_Angeles', 'Pacific/Auckland', 'UTC'];
-const zoneNames = { 'Asia/Shanghai': '北京时间', 'Asia/Tokyo': '东京', 'Europe/London': '伦敦', 'Europe/Paris': '巴黎', 'Asia/Singapore': '新加坡', 'America/New_York': '纽约', 'America/Los_Angeles': '洛杉矶', 'Pacific/Auckland': '奥克兰', UTC: 'UTC' };
 const modes = ['飞机', '铁路', '地铁', '公交', '步行', '驾车', '出租车', '轮船', '其他'];
 const noService = ['步行', '驾车', '出租车'];
 const bookings = { unknown: '未设置', none: '无需预订', pending: '待预订', booked: '已预订' };
@@ -24,7 +23,9 @@ function uid() {
 }
 const clone = x => JSON.parse(JSON.stringify(x));
 const round = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-const fmt = n => round(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// One shared formatter: toLocaleString with options builds a new formatter on every call.
+const money2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmt = n => money2.format(round(n));
 
 class TripError extends Error {}
 const check = (ok, msg = '项目数据格式无效。') => { if (!ok) throw new TripError(msg); };
@@ -79,7 +80,7 @@ const currencyMap = p => ({ ...currencies, ...p.settings.money.customCurrencies 
 const emptyInfo = () => ({ provider: '', confirmation: '', contact: '', link: '', deadline: '' });
 
 function read(raw) {
-  check(new TextEncoder().encode(raw).length <= MAX_BYTES, '项目文件超过 10 MiB。');
+  check(utf8.encode(raw).length <= MAX_BYTES, '项目文件超过 10 MiB。');
   let env;
   try { env = JSON.parse(raw.replace(/^﻿/, '')); } catch { throw new TripError('文件内容损坏，无法读取。'); }
   check(isObj(env), '不支持此项目文件格式或版本。');
@@ -102,7 +103,7 @@ function upgrade(p) {
 function write(p) {
   validate(p);
   const raw = JSON.stringify({ format: 'trip-planner', version: VERSION, project: p }, null, 2);
-  check(new TextEncoder().encode(raw).length <= MAX_BYTES, '项目文件超过 10 MiB。');
+  check(utf8.encode(raw).length <= MAX_BYTES, '项目文件超过 10 MiB。');
   return raw;
 }
 function validateInfo(info) {
@@ -192,13 +193,6 @@ function newItem(type, p, dayId) {
   if (hasBooking(b)) { b.booking = 'unknown'; b.reservation = ''; b.bookingInfo = emptyInfo(); }
   b.cost = null; return b;
 }
-// Keeps the optional fields consistent with a stay's action (only check-in carries booking and cost).
-function normalizeItem(b) {
-  if (hasBooking(b)) { b.booking ??= 'unknown'; b.reservation ??= ''; b.bookingInfo ??= emptyInfo(); }
-  else { delete b.booking; delete b.reservation; delete b.bookingInfo; }
-  if (hasCost(b)) { if (!Object.hasOwn(b, 'cost')) b.cost = null; } else delete b.cost;
-  return b;
-}
 function title(b) {
   if (b.type === 'stay') return b.place;
   if (b.type !== 'transport') return b.name;
@@ -211,10 +205,6 @@ const duration = m => m >= 60 ? `${Math.floor(m / 60)} 小时` + (m % 60 ? ` ${m
 const costTotal = c => round(c.amount * (c.basis === 'person' ? c.count : 1));
 function costs(item) { const out = []; if (item.cost) out.push(item.cost); if (item.type === 'transport') for (const l of item.legs) if (l.cost) out.push(l.cost); return out; }
 const costText = c => `${c.currency} ${fmt(c.amount)}` + (c.basis === 'person' ? ` / 人 × ${c.count}  ·  合计 ${fmt(costTotal(c))}` : '  ·  合计');
-function amountSummary(item) {
-  const g = {}; for (const c of costs(item)) g[c.currency] = (g[c.currency] || 0) + costTotal(c);
-  return Object.entries(g).map(([k, v]) => `${k} ${fmt(v)}`).join('；');
-}
 function rows(p) {
   const out = [], dates = Object.fromEntries(p.days.map(d => [d.id, d.date]));
   for (const { day, item } of entries(p)) {
@@ -290,9 +280,9 @@ function reanchor(p, b, source, target) {
 const sortDays = p => p.days.sort((a, b) => a.date.localeCompare(b.date));
 function checkLink(v) { v = v.trim(); if (!v) return ''; if (!v.includes('://')) v = 'https://' + v; check(isLink(v), '请输入有效的网址，例如 https://example.com。'); return v; }
 
-return { VERSION, TripError, types, currencies, zones, zoneNames, modes, noService, bookings, stayActions, infoKeys, infoLabels,
-  uid, clone, round, fmt, check, isDate, isLink, addDays, dayNum, read, write, validate, upgrade, hasBooking, hasCost, currencyMap,
-  emptyInfo, create, newDay, newLeg, newItem, normalizeItem, title, entries, dayNumber, duration, costTotal, costs, costText,
-  amountSummary, rows, sum, schedule, infoFields, details, rememberedStays, rememberStay, duplicate, reanchor, sortDays,
+return { types, zones, modes, noService, bookings, stayActions,
+  uid, clone, round, fmt, check, isDate, addDays, read, write, validate, hasBooking, hasCost, currencyMap,
+  emptyInfo, create, newDay, newLeg, newItem, title, entries, dayNumber, duration, costTotal, costs, costText,
+  rows, sum, schedule, infoFields, details, rememberedStays, rememberStay, duplicate, reanchor, sortDays,
   pointUtc, looseUtc, dayById, checkLink };
 });

@@ -15,7 +15,11 @@ const escape = t => t.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, 
 // Content lines fold at 75 octets without splitting a UTF-8 sequence.
 function fold(line) {
   let out = '', used = 0;
-  for (const ch of line) { const size = new TextEncoder().encode(ch).length; if (used + size > 75) { out += '\r\n '; used = 1; } out += ch; used += size; }
+  for (const ch of line) {
+    const cp = ch.codePointAt(0), size = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4; // UTF-8 length
+    if (used + size > 75) { out += '\r\n '; used = 1; }
+    out += ch; used += size;
+  }
   return out + '\r\n';
 }
 const summary = b => { const t = M.title(b); return b.type === 'stay' ? b.action + ' · ' + t : (t.trim() ? t : M.types[b.type]); };
@@ -66,5 +70,5 @@ function write(p, { dayOverview = true, reminderMinutes = 0, costs = false } = {
   return { text: lines.map(fold).join(''), events };
 }
 
-return { isTimed, untimed, write, escape, fold };
+return { untimed, write };
 });

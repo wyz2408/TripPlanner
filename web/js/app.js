@@ -11,7 +11,6 @@ const dlg = $('#dialog'), fileInput = $('#file-input');
 const ICONS = {
   add: '<path d="M8 3v10M3 8h10"/>',
   open: '<path d="M2 12.5V4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h4.5A1.5 1.5 0 0 1 13.5 6v1"/><path d="M2 12.5 3.8 8a1.5 1.5 0 0 1 1.4-1h8.6l-1.6 5a1.5 1.5 0 0 1-1.4 1H3.4"/>',
-  doc: '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/>',
   gear: '<path d="M12.85 6.79L14.63 7.02L14.63 8.98L12.85 9.21L12.29 10.57L13.38 11.99L11.99 13.38L10.57 12.29L9.21 12.85L8.98 14.63L7.02 14.63L6.79 12.85L5.43 12.29L4.01 13.38L2.62 11.99L3.71 10.57L3.15 9.21L1.37 8.98L1.37 7.02L3.15 6.79L3.71 5.43L2.62 4.01L4.01 2.62L5.43 3.71L6.79 3.15L7.02 1.37L8.98 1.37L9.21 3.15L10.57 3.71L11.99 2.62L13.38 4.01L12.29 5.43Z"/><circle cx="8" cy="8" r="2.2"/>',
   grip: '<circle cx="6" cy="4" r=".9" fill="currentColor" stroke="none"/><circle cx="10" cy="4" r=".9" fill="currentColor" stroke="none"/><circle cx="6" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="10" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="6" cy="12" r=".9" fill="currentColor" stroke="none"/><circle cx="10" cy="12" r=".9" fill="currentColor" stroke="none"/>',
   more: '<circle cx="3.5" cy="8" r=".9" fill="currentColor"/><circle cx="8" cy="8" r=".9" fill="currentColor"/><circle cx="12.5" cy="8" r=".9" fill="currentColor"/>',
@@ -19,7 +18,6 @@ const ICONS = {
   redo: '<path d="m10.5 9 3-3-3-3"/><path d="M13.5 6h-7a3.8 3.8 0 0 0 0 7.6H9"/>',
   chev: '<path d="m4 6 4 4 4-4"/>',
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
-  menu: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
   back: '<path d="M7 3.5 2.5 8 7 12.5M2.5 8h11"/>',
   download: '<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/>',
   tick: '<path d="m3.5 8.5 3 3 6-7"/>',
@@ -28,8 +26,6 @@ const ICONS = {
   moon: '<path d="M13.5 9.6A5.8 5.8 0 1 1 6.4 2.5a4.6 4.6 0 0 0 7.1 7.1z"/>',
   edit: '<path d="M3 13h2.5L13 5.5a1.8 1.8 0 0 0-2.5-2.5L3 10.5z"/><path d="m9.5 4 2.5 2.5"/>',
   trash: '<path d="M2.5 4.5h11M6.5 7.5v4M9.5 7.5v4M3.8 4.5l.7 8.3a1.3 1.3 0 0 0 1.3 1.2h4.4a1.3 1.3 0 0 0 1.3-1.2l.7-8.3M6 4.5V2.8h4v1.7"/>',
-  up: '<path d="m4 10 4-4 4 4"/>',
-  down: '<path d="m4 6 4 4 4-4"/>',
   left: '<path d="M10 4 6 8l4 4"/>',
   right: '<path d="m6 4 4 4-4 4"/>',
   calendar: '<rect x="2" y="3" width="12" height="11" rx="2"/><path d="M5 1.5v3M11 1.5v3M2 7h12"/>',
@@ -59,8 +55,10 @@ function settled(a) {
   const t = a.effect.getTiming(), limit = (t.delay || 0) + (+t.duration || 0) + 150;
   return Promise.race([a.finished.catch(() => {}), new Promise(r => setTimeout(r, limit))]);
 }
+// Media queries are created once; matchMedia() on every call allocates a new query object.
+const reduceMQ = matchMedia('(prefers-reduced-motion: reduce)'), sheetMQ = matchMedia('(max-width: 640px)'), narrowMQ = matchMedia('(max-width: 720px)');
 const Motion = {
-  get on() { return !matchMedia('(prefers-reduced-motion: reduce)').matches; },
+  get on() { return !reduceMQ.matches; },
   play(el, frames, o = {}) {
     if (!el?.animate || !Motion.on) return Promise.resolve();
     return settled(el.animate(frames, { duration: 360, easing: EASE, ...o }));
@@ -85,11 +83,15 @@ function flip(sel, before, popNew = true, root = document) {
 
 // ---------- Formatting ----------
 const pad = n => String(n).padStart(2, '0');
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-const n2 = n => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => ymd(new Date());
+const n2 = M.fmt;
+const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const week = d => WEEK[new Date(d + 'T00:00:00Z').getUTCDay()];
+const md = d => `${+d.slice(5, 7)}月${+d.slice(8, 10)}日`;
 const rmb = n => n === null || n === undefined ? '汇率待填写' : 'RMB ' + n2(n);
 const fileName = s => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 120) || '旅行';
-const narrow = () => matchMedia('(max-width: 720px)').matches;
+const narrow = () => narrowMQ.matches;
 
 // ---------- Toast (Notice) ----------
 let toastTimer;
@@ -102,7 +104,6 @@ function toast(msg, action) {
 }
 
 // ---------- Dialogs (PlannerDialog / FormEditor) ----------
-const getPath = (o, path) => path.split('.').reduce((x, k) => x?.[k], o);
 function setPath(o, path, v) { const ks = path.split('.'); let x = o; for (const k of ks.slice(0, -1)) x = x[k] ??= {}; x[ks.at(-1)] = v; }
 function sync() { if (!form) return; for (const el of $$('input[data-k],select[data-k],textarea[data-k]', dlg)) setPath(form.data, el.dataset.k, el.dataset.t === 'bool' ? el.checked : el.value); }
 const fld = (label, inner, hint = '') => `<label class="field"><span>${esc(label)}</span>${inner}${hint ? `<small>${esc(hint)}</small>` : ''}</label>`;
@@ -112,9 +113,9 @@ const area = (k, v, a = '') => `<textarea data-k="${k}" rows="3" ${a}>${esc(v ??
 const tog = (k, v, label) => `<label class="toggle"><input type="checkbox" data-k="${k}" data-t="bool" data-re ${v ? 'checked' : ''}><span>${esc(label)}</span></label>`;
 const row = (cls, ...cells) => `<div class="frow ${cls}">${cells.join('')}</div>`;
 const sec = (key, title, body, actions = '') => `<section class="section${key.startsWith('leg-') && key !== 'legs-add' ? ' leg-sec' : ''}" data-sec="${esc(key)}">${title ? `<h4>${esc(title)}</h4>` : ''}${body}${actions ? `<div class="sec-actions">${actions}</div>` : ''}</section>`;
-const longDate = v => `${v.slice(0, 4)}年${+v.slice(5, 7)}月${+v.slice(8, 10)}日 ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(v + 'T00:00:00Z').getUTCDay()]}`;
+const longDate = v => `${v.slice(0, 4)}年${md(v)} ${week(v)}`;
 // A date field backed by a hidden input (so sync() reads it like any other field) and the calendar below.
-const dateField = (k, v, clearable) => `<span class="dp"><input type="hidden" data-k="${k}" value="${esc(v || '')}"><button type="button" class="dp-btn${v ? '' : ' empty'}" data-dp="${k}" ${clearable ? 'data-clear' : ''}>${icon('calendar')}<span>${v ? longDate(v) : '选择日期'}</span>${icon('chev')}</button></span>`;
+const dateField = (k, v, clearable) => `<span class="dp"><input type="hidden" data-k="${k}" value="${esc(v || '')}"><button type="button" class="dp-btn${v ? '' : ' empty'}" ${clearable ? 'data-clear' : ''}>${icon('calendar')}<span>${v ? longDate(v) : '选择日期'}</span>${icon('chev')}</button></span>`;
 const act = (a, label, extra = '') => `<button type="button" class="btn" data-act="${a}" ${extra}>${esc(label)}</button>`;
 
 function renderForm(first = false) {
@@ -147,7 +148,7 @@ function animateDialog(frames, backdrop, o) {
   try { dialogAnims.push(dlg.animate(backdrop, { ...o, pseudoElement: '::backdrop' })); } catch { /* pseudo-element animation unsupported */ }
   return settled(a);
 }
-const isSheet = () => matchMedia('(max-width: 640px)').matches;
+const isSheet = () => sheetMQ.matches;
 let closing = null;
 function openDialog(f) {
   const wasOpen = dlg.open; form = f; closing = null; renderForm(true);
@@ -181,7 +182,7 @@ dlg.addEventListener('close', () => { if (!dlg.open) form = null; });
 function confirmBox(title, text, primary = '确定', extra = null) {
   return new Promise(resolve => {
     openDialog({ narrow: true, resolve, render: () => ({
-      title, body: `<p class="d-text">${esc(text)}</p>`,
+      title, body: `<p class="d-msg">${esc(text)}</p>`,
       foot: `<button class="btn" data-act="confirm" data-v="">取消</button>${extra ? `<button class="btn" data-act="confirm" data-v="${extra.value}">${esc(extra.label)}</button>` : ''}<button class="btn accent" data-act="confirm" data-v="yes" autofocus>${esc(primary)}</button>`,
     }) });
   });
@@ -189,16 +190,21 @@ function confirmBox(title, text, primary = '确定', extra = null) {
 const formFoot = (label = '保存') => `<button class="btn" data-act="dlg-close">取消</button><button class="btn accent" data-act="form-save">${esc(label)}</button>`;
 
 // ---------- Theme ----------
+// The theme is always resolved to light or dark here (index.html does the same before first paint), so
+// the stylesheet needs only one set of dark tokens. "System" follows the OS setting as it changes.
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
-  const t = S.pref.get('theme', 'System');
-  if (t === 'System') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t.toLowerCase();
-  const dark = t === 'Dark' || (t === 'System' && matchMedia('(prefers-color-scheme: dark)').matches);
-  $('meta[name="theme-color"]').content = dark ? '#17191d' : '#f2f5f9';
+  const t = S.pref.get('theme', 'System'), dark = t === 'Dark' || (t === 'System' && darkMQ.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('meta[name="theme-color"]').content = dark ? '#0f1215' : '#eceff4';
 }
 const THEMES = [['System', '跟随系统', 'system'], ['Light', '浅色', 'sun'], ['Dark', '深色', 'moon']];
 function setTheme(t) {
   S.pref.set('theme', t);
-  if (document.startViewTransition && Motion.on) document.startViewTransition(applyTheme); else applyTheme();
+  // Cross-fade the whole page. Switching again mid-fade skips the first transition, which rejects its
+  // promises; those rejections are expected and must not surface as errors.
+  if (document.startViewTransition && Motion.on && !document.hidden) { const vt = document.startViewTransition(applyTheme); vt.ready.catch(() => {}); vt.finished.catch(() => {}); }
+  else applyTheme();
   // Keep the header's appearance button showing the current choice.
   const b = $('[data-act="theme"]'); if (b) b.innerHTML = icon(THEMES.find(x => x[0] === t)[2]);
 }
@@ -208,11 +214,14 @@ function themeMenu(anchor) {
 }
 
 // ---------- Projects & persistence ----------
+// The open project and its JSON text, kept together: an edit copies from the text and compares against
+// it, so each change serialises the project once instead of twice plus a clone.
+function setProject(p, json = p ? JSON.stringify(p) : null) { state.project = p; state.json = json; }
 const session = () => { const id = state.project?.id; if (!sessions.has(id)) sessions.set(id, { undo: [], redo: [] }); return sessions.get(id); };
 let settingsReturn = '#/';
 async function persist(p = state.project, quiet = false) {
   try {
-    const rec = await S.put(M.clone(p));
+    const rec = await S.put(p); // IndexedDB stores its own structured copy
     state.records = [...state.records.filter(r => r.id !== rec.id), rec];
     state.status = '';
   } catch (e) { state.status = '保存失败：' + (e.message || e); }
@@ -221,31 +230,27 @@ async function persist(p = state.project, quiet = false) {
 const statusText = () => state.status || (S.persistent ? '自动保存已开启' : '浏览器存储不可用，关闭页面前请导出 .trip');
 // Every edit: change a copy, validate against the .trip contract, then commit with undo (EditSession.Apply).
 function apply(change, { mode = 'flip', silent = false } = {}) {
-  const next = M.clone(state.project); change(next); M.sortDays(next); M.validate(next);
-  const before = JSON.stringify(state.project);
-  if (before === JSON.stringify(next)) return false;
-  const s = session(); s.undo.push(before); if (s.undo.length > 40) s.undo.shift(); s.redo = [];
-  state.project = next; persist();
+  const next = JSON.parse(state.json); change(next); M.sortDays(next); M.validate(next);
+  const json = JSON.stringify(next);
+  if (json === state.json) return false;
+  const s = session(); s.undo.push(state.json); if (s.undo.length > 40) s.undo.shift(); s.redo = [];
+  setProject(next, json); persist();
   if (silent) updateHistory(); else refresh(mode);
   return true;
 }
 function tryApply(change, opts) { try { apply(change, opts); return true; } catch (e) { formError(e.message || '操作失败'); return false; } }
-function history(back) {
+function undoRedo(back) {
   const s = session(), from = back ? s.undo : s.redo, to = back ? s.redo : s.undo;
   if (!from.length) return;
-  to.push(JSON.stringify(state.project)); state.project = JSON.parse(from.pop());
+  to.push(state.json); const json = from.pop(); setProject(JSON.parse(json), json);
   persist(); refresh('flip');
 }
 
 // ---------- Navigation ----------
-function go(hash, replace = false) {
-  if (location.hash === hash) return route();
-  if (replace) { history_.replaceState(null, '', hash); route(); } else location.hash = hash;
-}
-const history_ = window.history;
+function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
 const pid = () => encodeURIComponent(state.project.id);
 function route() {
-  closeMenu(); if (form && !form.keep) closeDialog();
+  closeMenu(); if (form) closeDialog();
   const h = location.hash;
   if (h === '#/settings') { state.page = 'settings'; renderAll(); return; }
   const prevPage = state.page; state.page = null;
@@ -254,9 +259,9 @@ function route() {
   const switched = (state.project?.id ?? null) !== id;
   if (switched) {
     const rec = id && state.records.find(r => r.id === id);
-    state.project = rec ? M.clone(rec.project) : null;
+    setProject(rec ? JSON.parse(JSON.stringify(rec.project)) : null);
     state.dayId = rec ? S.pref.get('day.' + id) : null;
-    if (!rec && id) history_.replaceState(null, '', '#/');
+    if (!rec && id) window.history.replaceState(null, '', '#/');
   }
   const view = ['itinerary', 'budget', 'bookings'].includes(m?.[2]) ? m[2] : 'itinerary';
   const viewChanged = state.view !== view; state.view = view;
@@ -274,7 +279,7 @@ function shell() {
   app.innerHTML = `<div class="app" id="shell">
     <header class="topbar"><button class="brand" data-act="home" title="返回首页"><img src="assets/icon.svg" alt=""><span>旅行规划</span></button><span class="grow"></span>
       <button class="btn ghost icon" data-act="app-settings" title="设置" aria-label="设置">${icon('gear')}</button></header>
-    <main class="main" id="main"></main></div>
+    <main class="page" id="main"></main></div>
     <div class="drop-veil"><div>松开以打开 .trip 项目</div></div>`;
 }
 const main = () => $('#main');
@@ -293,7 +298,7 @@ function renderAll() {
         <button class="tab" role="tab" data-act="tab" data-v="bookings">预订</button></nav>
       <div class="bar-actions" id="head-actions"></div></header>
     <div class="view" id="view"></div></div>`;
-  renderHead(); updateTabs(true); renderView('none');
+  renderHead(); measureSticky(); updateTabs(true); renderView('none');
   document.title = p.name + ' · 旅行规划';
 }
 function refresh(mode) {
@@ -311,7 +316,7 @@ function dateRange(p) {
 function ago(ms) {
   const s = (Date.now() - ms) / 1000;
   if (s < 60) return '刚刚'; if (s < 3600) return `${Math.floor(s / 60)} 分钟前`; if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
-  const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return ymd(new Date(ms));
 }
 function projectCard(r) {
   const p = r.project, cities = p.days.map(d => d.city).filter((c, i, a) => c !== a[i - 1]);
@@ -336,8 +341,11 @@ function renderHead() {
   $('#head-actions').innerHTML = `<div class="history"><button class="btn ghost icon" data-act="undo" title="撤销 Ctrl+Z" aria-label="撤销" ${s.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button class="btn ghost icon" data-act="redo" title="重做 Ctrl+Y" aria-label="重做" ${s.redo.length ? '' : 'disabled'}>${icon('redo')}</button></div>
     <button class="btn ghost icon" data-act="theme" title="外观：浅色 / 深色" aria-label="切换外观" aria-haspopup="menu">${icon(THEMES.find(x => x[0] === S.pref.get('theme', 'System'))[2])}</button>
     <button class="btn" data-act="settings" title="项目设置">${icon('gear')}<span class="lbl">项目设置</span></button><button class="btn accent" data-act="more" aria-haspopup="menu">${icon('download')}<span class="lbl">导出</span>${icon('chev').replace('class="i"', 'class="i chev"')}</button>`;
-  const sticky = $('#sticky'); if (sticky) main().style.setProperty('--sticky-h', sticky.offsetHeight + 'px');
 }
+// Height of the sticky header, used by the sticky day rail and by drag auto-scroll. Measured on full
+// renders and resizes only, not on every edit.
+let stickyH = 64;
+function measureSticky() { const s = $('#sticky'); if (s) { stickyH = s.offsetHeight; main().style.setProperty('--sticky-h', stickyH + 'px'); } }
 // The segmented control's thumb slides under the selected tab.
 function updateTabs(instant = false) {
   const tabs = $$('.tab'), thumb = $('.seg-thumb');
@@ -353,15 +361,12 @@ function updateHistory() {
 }
 
 // ---------- Views ----------
-const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-const week = d => WEEK[new Date(d + 'T00:00:00Z').getUTCDay()];
-const md = d => `${+d.slice(5, 7)}月${+d.slice(8, 10)}日`;
 const KIND = { activity: '景点活动', transport: '交通', stay: '住宿', meal: '餐饮', note: '备注', checklist: '清单' };
 const ENTER = { itinerary: '.rail, .day-head, .module, .empty-day, .modules-foot, .no-days', budget: '.section-title, .warn-line, .stat, .chart-card, .detail-card', bookings: '.section-title, .table' };
 function renderView(mode = 'flip') {
   const view = $('#view'); if (!view || !state.project) return;
   const sc = main(), top = sc.scrollTop, list = $('.rail-list', view), left = list?.scrollLeft ?? 0, listTop = list?.scrollTop ?? 0;
-  const mods = rects('.module', view), days = rects('.day-btn', view);
+  const mods = mode === 'flip' ? rects('.module', view) : null, days = mode === 'flip' || mode === 'day' ? rects('.day-btn', view) : null;
   const rail = state.view === 'itinerary' && $('.rail', view);
   if (state.view === 'itinerary' && !state.project.days.length) view.innerHTML = noDaysView();
   else if (rail && rail.dataset.sig === stripSig(state.project)) {
@@ -377,7 +382,7 @@ function renderView(mode = 'flip') {
   if (mode === 'flip') { flip('.module', mods, true, view); flip('.day-btn', days, true, view); }
   if (mode === 'day') { flip('.day-btn', days, true, view); Motion.stagger($$('.day-head, .module, .empty-day, .modules-foot', view)); }
   if (mode === 'enter') Motion.stagger($$(ENTER[state.view], view).slice(0, 12));
-  if (state.view === 'budget') drawCharts(mode === 'enter' || mode === 'day');
+  if (state.view === 'budget' && (mode === 'enter' || mode === 'day')) drawCharts();
   // Bring the selected day into view inside the rail (vertical on wide screens, horizontal on narrow).
   const a = $('.day-btn.active', view), l = $('.rail-list', view);
   if (a && l && mode !== 'flip') {
@@ -424,7 +429,7 @@ function legRows(p, b) {
     return `<div class="leg-row"><span class="no">第 ${i + 1} 程</span><div><div class="route">${esc(l.from)} → ${esc(l.to)}</div>${info ? `<div class="info">${esc(info)}</div>` : ''}${time ? `<div class="when">${esc(time)}</div>` : ''}${l.cost ? `<div class="amount">金额：${esc(M.costText(l.cost))}</div>` : ''}</div></div>`;
   }).join('');
 }
-function moduleCard(p, d, b, i, count) {
+function moduleCard(p, b, i, count) {
   const badge = M.hasBooking(b) && (b.booking === 'booked' || b.booking === 'pending') ? `<span class="badge ${b.booking}">${M.bookings[b.booking]}</span>` : '';
   const fs = facts(b), time = M.schedule(b);
   return `<div class="module" data-id="${b.id}" data-type="${b.type}">
@@ -452,7 +457,7 @@ function itineraryView() {
   const idx = p.days.indexOf(d);
   return `<section class="day-pane"><div class="day-head"><div class="dh-main"><div class="dh-eyebrow"><span class="pill">DAY ${M.dayNumber(p, d)}</span><span>${d.date.slice(0, 4)}年${md(d.date)} · ${week(d.date)}</span></div><h2>${esc(d.city)}</h2>${d.notes ? `<p class="notes">${esc(d.notes)}</p>` : ''}</div>
       <div class="dh-actions"><button class="btn" data-act="day-edit">${icon('edit')}编辑当天</button><button class="btn ghost icon danger" data-act="day-delete" title="删除行程日" aria-label="删除行程日">${icon('trash')}</button></div></div>
-    <div class="timeline${d.items.length ? '' : ' empty'}" data-ctx="blank">${d.items.length ? d.items.map((b, i) => moduleCard(p, d, b, i, d.items.length)).join('') : '<div class="empty-day"><b>这一天还没有安排</b><span>添加景点、交通、住宿或餐饮，开始规划当天的行程。</span></div>'}</div>
+    <div class="timeline${d.items.length ? '' : ' empty'}" data-ctx="blank">${d.items.length ? d.items.map((b, i) => moduleCard(p, b, i, d.items.length)).join('') : '<div class="empty-day"><b>这一天还没有安排</b><span>添加景点、交通、住宿或餐饮，开始规划当天的行程。</span></div>'}</div>
     <div class="modules-foot"><button class="btn add-module" data-act="item-new">${icon('add')}添加模块</button>
       <div class="prev-next"><button class="btn ghost" data-act="previous" ${idx > 0 ? '' : 'disabled'}>${icon('left')}上一天</button><button class="btn ghost" data-act="next" ${idx < p.days.length - 1 ? '' : 'disabled'}>下一天${icon('right')}</button></div></div></section>`;
 }
@@ -462,7 +467,7 @@ function pulse(id) {
   const card = moduleEl(id)?.querySelector('.card'); if (!card) return;
   card.classList.remove('pulse'); void card.offsetWidth; card.classList.add('pulse');
   const r = card.getBoundingClientRect();
-  if (r.top < (parseFloat(main().style.getPropertyValue('--sticky-h')) || 120) + 40 || r.bottom > innerHeight) card.scrollIntoView({ block: 'center', behavior: Motion.on ? 'smooth' : 'auto' });
+  if (r.top < stickyH + 40 || r.bottom > innerHeight) card.scrollIntoView({ block: 'center', behavior: Motion.on ? 'smooth' : 'auto' });
 }
 
 // ---------- Bookings ----------
@@ -537,8 +542,7 @@ function budgetView() {
     ${groups ? `<div class="panel detail-card"><div class="panel-head"><h3>费用明细</h3><span class="caption">人民币</span></div><div class="detail-body">${groups}</div></div>` : ''}`;
 }
 // Entrance animations for the budget charts: bars grow from the axis, ring segments sweep in.
-function drawCharts(animate) {
-  if (!animate) return;
+function drawCharts() {
   $$('.bc-col i').forEach((b, i) => Motion.play(b, [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }], { duration: 640, delay: 120 + Math.min(i, 16) * 35, fill: 'backwards' }));
   $$('.ring circle.arc').forEach((c, i) => { const len = +c.dataset.len, C = +c.dataset.c; Motion.play(c, [{ strokeDasharray: `0 ${C}` }, { strokeDasharray: `${len} ${C - len}` }], { duration: 700, delay: 120 + i * 80, fill: 'backwards' }); });
   $$('.meter i').forEach(m => Motion.play(m, [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 800, delay: 150, fill: 'backwards' }));
@@ -548,39 +552,34 @@ function drawCharts(animate) {
 // Appears at once under the pointer (no browser title delay) for anything with data-tip.
 const tip = Object.assign(document.createElement('div'), { id: 'tip', role: 'tooltip' });
 document.body.append(tip);
-let tipFor = null, tipTimer;
+let tipFor = null, tipW = 0, tipH = 0, tipTimer;
 function showTip(el, x, y) {
   if (tipFor !== el) {
     const [head, ...lines] = el.getAttribute('data-tip').split('\n');
     tip.innerHTML = `<b>${esc(head)}</b>${lines.map(l => `<span>${esc(l)}</span>`).join('')}`;
-    tipFor = el;
+    tipFor = el; tipW = tip.offsetWidth; tipH = tip.offsetHeight; // measured once per content, not per move
+    tip.classList.add('show');
   }
-  const w = tip.offsetWidth, h = tip.offsetHeight;
-  tip.style.transform = `translate(${Math.min(innerWidth - w - 8, x + 14)}px, ${y + h + 22 > innerHeight ? y - h - 12 : y + 18}px)`;
-  tip.classList.add('show');
+  tip.style.transform = `translate(${Math.min(innerWidth - tipW - 8, x + 14)}px, ${y + tipH + 22 > innerHeight ? y - tipH - 12 : y + 18}px)`;
 }
-function hideTip() { tipFor = null; tip.classList.remove('show'); }
-document.addEventListener('pointermove', e => {
-  if (e.pointerType === 'touch' || drag) return;
+function hideTip() { if (tipFor) { tipFor = null; tip.classList.remove('show'); } }
+function hoverTip(e) {
   const el = e.target.closest?.('[data-tip]');
-  if (el) showTip(el, e.clientX, e.clientY); else if (tipFor) hideTip();
-}, { passive: true });
-document.addEventListener('pointerdown', e => {
-  hideTip();
-  const el = e.pointerType === 'touch' && e.target.closest?.('[data-tip]');
+  if (el) showTip(el, e.clientX, e.clientY); else hideTip();
+}
+// Touch has no hover: a tap on a chart element shows its tip for a moment.
+function touchTip(e) {
+  const el = e.target.closest?.('[data-tip]');
   if (el && !el.matches('button')) { showTip(el, e.clientX, e.clientY - 40); clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 2500); }
-}, { passive: true });
-document.addEventListener('scroll', hideTip, { capture: true, passive: true });
-let resizeTimer;
-addEventListener('resize', () => { closeMenu(); clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (state.view === 'budget') drawCharts(false); const s = $('#sticky'); if (s) main().style.setProperty('--sticky-h', s.offsetHeight + 'px'); }, 120); });
+}
 
 // ---------- Settings page ----------
 function settingsPage() {
   const t = S.pref.get('theme', 'System');
   return `<button class="btn ghost" data-act="back">${icon('back')}返回</button><h1>设置</h1>
-    <h3>外观</h3><div class="panel glass radios">${[['System', '跟随系统', 'system'], ['Light', '浅色', 'sun'], ['Dark', '深色', 'moon']].map(([v, l, ic]) => `<label class="radio"><input type="radio" name="theme" value="${v}" data-theme-pick ${t === v ? 'checked' : ''}>${icon(ic)}<span>${l}</span></label>`).join('')}</div>
+    <h3>外观</h3><div class="panel glass radios">${THEMES.map(([v, l, ic]) => `<label class="radio"><input type="radio" name="theme" value="${v}" data-theme-pick ${t === v ? 'checked' : ''}>${icon(ic)}<span>${l}</span></label>`).join('')}</div>
     <h3>数据</h3><div class="panel glass about"><div><b>保存位置</b><span>${S.persistent ? '当前浏览器（IndexedDB）。清除网站数据会删除项目，请定期导出 .trip 备份。' : '浏览器存储不可用，关闭页面后数据会丢失。'}</span></div><div><b>项目数量</b><span>${state.records.length}</span></div></div>
-    <h3>关于</h3><div class="panel glass about"><div><b>软件名称</b><span>旅行规划</span></div><div><b>软件版本</b><span>1.0.0 · 网页版</span></div><div><b>项目格式</b><span>.trip v5（与 Windows 版通用）</span></div></div>`;
+    <h3>关于</h3><div class="panel glass about"><div><b>软件名称</b><span>旅行规划</span></div><div><b>软件版本</b><span>2.0.0 · 网页版</span></div><div><b>项目格式</b><span>.trip v5（与 Windows 版通用）</span></div></div>`;
 }
 
 // ---------- Module forms (Forms.Item) ----------
@@ -605,10 +604,10 @@ function openItem(dayId, item, isNew, error = '') {
     for (const l of d.legs) { uiCost(p, l); const m = l.timing.minutes ?? 90; l.timing.$h = String(Math.floor(m / 60)); l.timing.$m = String(m % 60); l.timing.label ??= '上午'; }
   } else {
     d.schedule = { start: '', end: '', endDayOffset: 0, label: '上午', ...d.schedule };
-    d.booking ??= 'unknown'; d.reservation ??= ''; d.bookingInfo ??= M.emptyInfo();
     uiCost(p, d);
   }
-  if (d.type === 'transport') { d.booking ??= 'unknown'; d.reservation ??= ''; d.bookingInfo ??= M.emptyInfo(); }
+  // Booking fields stay in the draft even when hidden (e.g. a stay switched to 退房), so switching back keeps them.
+  d.booking ??= 'unknown'; d.reservation ??= ''; d.bookingInfo ??= M.emptyInfo();
   openDialog({ data: d, isNew, error, origDay: dayId, render: itemForm, save: saveItem });
 }
 function itemForm() {
@@ -639,7 +638,7 @@ function itemForm() {
   } else {
     let main;
     if (type === 'stay') {
-      main = row('inline', fld('住宿地点', txt('place', b.place, 'maxlength="200" autofocus')), `<button type="button" class="btn tall" data-act="recall" ${M.rememberedStays(p, b.$day).length ? '' : 'disabled'}>已用地点</button>`) +
+      main = row('inline', fld('住宿地点', txt('place', b.place, 'maxlength="200" autofocus')), `<button type="button" class="btn" data-act="recall" ${M.rememberedStays(p, b.$day).length ? '' : 'disabled'}>已用地点</button>`) +
         row('', fld('行动', sel('action', b.action, M.stayActions.map(a => [a, a]), 'data-re')));
     } else {
       main = row('', fld(type === 'meal' ? '餐厅 / 用餐安排' : type === 'activity' ? '景点 / 活动名称' : '名称', txt('name', b.name, 'maxlength="200" autofocus'))) + row('', fld('地点', txt('location', b.location, 'maxlength="500"')));
@@ -764,7 +763,7 @@ function moveModule(id) {
 async function deleteModule(id) {
   const el = moduleEl(id);
   if (el) await Motion.exit(el); // the cards below then slide up via FLIP
-  if (tryApply(p => { const f = findItem(p, id); f.day.items.splice(f.index, 1); })) toast('模块已删除，可按 Ctrl+Z 撤销', { label: '撤销', run: () => history(true) });
+  if (tryApply(p => { const f = findItem(p, id); f.day.items.splice(f.index, 1); })) toast('模块已删除，可按 Ctrl+Z 撤销', { label: '撤销', run: () => undoRedo(true) });
   else renderView('none');
 }
 
@@ -796,15 +795,15 @@ async function deleteDay() {
   if (await confirmBox('删除行程日', `删除 ${d.date} · ${d.city} 及当天全部安排？有关联交通时将拒绝删除。`) !== 'yes') return;
   const p = state.project, i = p.days.indexOf(d), next = p.days[i + 1] || p.days[i - 1];
   const strip = $(`.day-btn[data-id="${d.id}"]`);
-  try { M.validate((() => { const q = M.clone(p); q.days.splice(i, 1); return q; })()); } catch (e) { return toast(e.message); }
+  try { M.validate((() => { const q = JSON.parse(state.json); q.days.splice(i, 1); return q; })()); } catch (e) { return toast(e.message); }
   await Promise.all([Motion.exit(strip), ...$$('.module, .day-head', $('#view')).map(el => Motion.play(el, [{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: 'forwards' }))]);
   state.dayId = next?.id ?? null;
-  if (tryApply(q => { q.days = q.days.filter(x => x.id !== d.id); }, { silent: true })) { renderView('day'); toast('行程日已删除，可按 Ctrl+Z 撤销', { label: '撤销', run: () => history(true) }); }
+  if (tryApply(q => { q.days = q.days.filter(x => x.id !== d.id); }, { silent: true })) { renderView('day'); toast('行程日已删除，可按 Ctrl+Z 撤销', { label: '撤销', run: () => undoRedo(true) }); }
 }
 
 // ---------- Project form (Forms.Project: new project and 项目设置) ----------
 function openProject(create) {
-  const p = create ? M.create('') : M.clone(state.project);
+  const p = create ? M.create('') : JSON.parse(state.json);
   const data = { p, rates: Object.fromEntries(Object.entries(p.settings.money.rates).map(([k, v]) => [k, String(v)])), budget: p.settings.money.budget === null ? '' : String(p.settings.money.budget), code: '', cname: '' };
   openDialog({ data, create, render: projectForm, save: saveProject });
 }
@@ -814,7 +813,7 @@ function projectForm() {
   const shown = Object.entries(cs).filter(([c]) => c !== 'CNY' && (f.multiCurrency || d.rates[c] || used.has(c)));
   const body = sec('basic', '基本信息', row('', fld('项目名称', txt('p.name', p.name, 'maxlength="200" autofocus'))) + row('', fld('简介', txt('p.description', p.description, 'maxlength="500"'))) +
       row('c2', fld('起始编号', sel('p.settings.dayStart', s.dayStart, [[1, 'Day 1'], [0, 'Day 0']])), fld('默认时区', sel('p.settings.timeZone', s.timeZone, M.zones.map(z => [z, z])))) + row('', fld('项目备注', area('p.notes', p.notes))))
-    + sec('people', '同行人员', s.participants.map((x, i) => row('inline', fld('姓名', txt(`p.settings.participants.${i}.name`, x.name, 'maxlength="200"')), `<button type="button" class="btn tall" data-act="person-del" data-i="${i}">移除此人</button>`)).join(''), act('person-add', '增加一人'))
+    + sec('people', '同行人员', s.participants.map((x, i) => row('inline', fld('姓名', txt(`p.settings.participants.${i}.name`, x.name, 'maxlength="200"')), `<button type="button" class="btn" data-act="person-del" data-i="${i}">移除此人</button>`)).join(''), act('person-add', '增加一人'))
     + sec('features', '规划选项', `<div class="toggles">${[['multiCurrency', '多货币'], ['multiTimezone', '多时区'], ['multiPeople', '多人同行'], ['budget', '启用预算']].map(([k, l]) => tog(`p.settings.features.${k}`, f[k], l)).join('')}</div>`)
     + sec('money', '预算及汇率', (f.budget ? row('', fld('预算上限（人民币）', txt('budget', d.budget, 'inputmode="decimal"'), '留空表示未设置')) : '') +
       row('', fld('默认币种', sel('p.settings.money.currency', m.currency, Object.entries(cs)))) +
@@ -870,7 +869,7 @@ async function exportCalendar() {
 }
 function goToModule(dayId, id, error = '') {
   closeDialog();
-  if (state.view !== 'itinerary') { state.view = 'itinerary'; history_.replaceState(null, '', `#/p/${pid()}/itinerary`); updateTabs(); }
+  if (state.view !== 'itinerary') { state.view = 'itinerary'; window.history.replaceState(null, '', `#/p/${pid()}/itinerary`); updateTabs(); }
   state.dayId = dayId; S.pref.set('day.' + state.project.id, dayId); renderView('day');
   const f = findItem(state.project, id); if (!f) return;
   setTimeout(() => { pulse(id); openItem(f.day.id, f.item, false, error); }, Motion.on ? 160 : 0);
@@ -894,7 +893,7 @@ async function openFiles(files) {
         const v = await confirmBox('项目已打开', `「${existing.project.name}」已在列表中。用文件内容替换它，还是作为副本打开？`, '替换', { value: 'copy', label: '作为副本' });
         if (!v) continue;
         if (v === 'copy') p = M.duplicate(p);
-        else { sessions.delete(p.id); if (state.project?.id === p.id) state.project = null; }
+        else { sessions.delete(p.id); if (state.project?.id === p.id) setProject(null); }
       }
       await persist(p, true); last = p;
     } catch (e) { toast(`${file.name}：${e.message || '无法读取'}`); }
@@ -914,7 +913,7 @@ addEventListener('drop', e => {
 });
 
 // ---------- Menus (MenuFlyout) ----------
-let menuAnchor = null;
+let menuEl = null, menuAnchor = null;
 // Menus and the calendar must show above an open modal dialog, which sits in the browser's top layer
 // (the 已用地点 menu used to render behind it). While a modal is open everything outside it is inert,
 // so the layer goes inside the dialog; as a popover it is promoted to the top layer itself and placed
@@ -925,7 +924,7 @@ function floatLayer(el) {
 }
 function menu(anchor, items, point) {
   closeMenu(true); menuAnchor = anchor; anchor?.setAttribute('aria-expanded', 'true');
-  const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
+  const m = menuEl = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
   m.innerHTML = items.map((x, i) => x === '-' ? '<hr>' : `<button role="${x.checked === undefined ? 'menuitem' : 'menuitemradio'}" data-i="${i}" class="${x.danger ? 'danger' : ''}${x.checked ? ' on' : ''}" ${x.checked !== undefined ? `aria-checked="${x.checked}"` : ''} ${x.disabled ? 'disabled' : ''}>${x.icon ? icon(x.icon) : ''}<span>${esc(x.label)}</span>${x.checked ? icon('tick') : ''}</button>`).join('');
   floatLayer(m);
   const w = m.offsetWidth, h = m.offsetHeight, r = point ? { left: point.x, right: point.x, top: point.y, bottom: point.y } : anchor.getBoundingClientRect();
@@ -937,8 +936,11 @@ function menu(anchor, items, point) {
   if (!point) setTimeout(() => m.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }), 0);
 }
 function closeMenu(instant) {
+  if (!menuEl) return;
+  const m = menuEl; menuEl = null;
   menuAnchor?.setAttribute('aria-expanded', 'false'); menuAnchor = null;
-  for (const m of $$('.menu')) { if (instant || !Motion.on) m.remove(); else { m.style.pointerEvents = 'none'; Motion.play(m, [{ opacity: 1 }, { opacity: 0 }], { duration: 100, fill: 'forwards' }).then(() => m.remove()); } }
+  if (instant || !Motion.on) m.remove();
+  else { m.style.pointerEvents = 'none'; Motion.play(m, [{ opacity: 1 }, { opacity: 0 }], { duration: 100, fill: 'forwards' }).then(() => m.remove()); }
 }
 function moreMenu(anchor) {
   menu(anchor, [{ label: '导出日历 (.ics)', run: exportCalendar }, { label: '导出 .trip 文件（Windows 版可打开）', run: () => exportTrip(state.project) }]);
@@ -981,14 +983,13 @@ function moduleMenu(anchor, id, point) {
   ], point);
 }
 function blankMenu(point) {
-  menu(null, [{ label: '添加模块', run: newModule }, { label: '撤销', disabled: !session().undo.length, run: () => history(true) }], point);
+  menu(null, [{ label: '添加模块', run: newModule }, { label: '撤销', disabled: !session().undo.length, run: () => undoRedo(true) }], point);
 }
 
 // ---------- Date picker ----------
 // Replaces the browser's date popup with a calendar in the app's style: a bordered panel, Monday-first
 // weeks, today and the chosen day highlighted, sliding month changes, and 今天 / 清除 buttons.
 let dp = null;
-const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 function dpGrid(y, m, value) {
   const first = new Date(y, m, 1), start = new Date(y, m, 1 - (first.getDay() + 6) % 7), t = today();
   let html = '';
@@ -1004,7 +1005,7 @@ function dpRender(dir = 0) {
   const grid = $('.dp-grid', pop); grid.innerHTML = dpGrid(y, m, input.value);
   if (dir) Motion.play(grid, [{ opacity: 0, transform: `translateX(${dir * 22}px)` }, { opacity: 1, transform: 'none' }], { duration: 300 });
 }
-function openPicker2(btn) {
+function openCalendar(btn) {
   if (dp?.btn === btn) return closePicker();
   closePicker(true); closeMenu(true);
   const input = btn.previousElementSibling, base = input.value ? new Date(input.value + 'T00:00:00') : new Date();
@@ -1041,11 +1042,6 @@ function closePicker(instant) {
   if (instant || !Motion.on) pop.remove();
   else { pop.style.pointerEvents = 'none'; Motion.play(pop, [{ opacity: 1 }, { opacity: 0, transform: 'scale(.98)' }], { duration: 120, fill: 'forwards' }).then(() => pop.remove()); }
 }
-document.addEventListener('click', e => { const b = e.target.closest('.dp-btn'); if (b) { e.preventDefault(); e.stopPropagation(); openPicker2(b); } }, true);
-document.addEventListener('pointerdown', e => { if (dp && !e.target.closest('.dp-pop, .dp-btn')) closePicker(); }, true);
-// Esc closes just the calendar, not the dialog behind it.
-document.addEventListener('keydown', e => { if (dp && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePicker(); } }, true);
-document.addEventListener('scroll', e => { if (dp && !e.target.closest?.('.dp-pop')) closePicker(true); }, true);
 
 // ---------- Drag & drop ----------
 // Pointer events, so mouse, pen and touch all work. A floating copy of the card follows the pointer,
@@ -1078,15 +1074,15 @@ function dragScroll(now) {
   const k = Motion.on ? 1 - Math.pow(1 - .28, dt / 16.7) : 1;
   d.gx += (d.x - d.x0 - d.gx) * k; d.gy += (d.y - d.y0 - d.gy) * k;
   d.ghost.style.translate = `${d.gx}px ${d.gy}px`;
-  const m = main(), topEdge = (parseFloat(m.style.getPropertyValue('--sticky-h')) || 60) + 40;
+  const m = main(), topEdge = stickyH + 40;
   const v = d.y < topEdge ? -Math.min(14, (topEdge - d.y) / 4) : d.y > innerHeight - 60 ? Math.min(14, (d.y - innerHeight + 60) / 4) : 0;
   if (v) m.scrollTop += v;
   dragTargets(d);
   d.raf = requestAnimationFrame(dragScroll);
 }
-document.addEventListener('pointerdown', e => {
-  const h = e.target.closest('.drag-handle'); if (!h || e.button > 0 || !state.project || drag) return;
-  e.preventDefault(); closeMenu(true);
+function startDrag(e) {
+  const h = e.target.closest('.drag-handle'); if (!h || e.button > 0 || !state.project || drag) return false;
+  e.preventDefault(); closeMenu(true); hideTip();
   const mod = h.closest('.module'), card = $('.card', mod), list = $$(':scope > .module', mod.parentNode);
   const r = card.getBoundingClientRect(), ghost = card.cloneNode(true);
   ghost.classList.add('drag-ghost'); ghost.removeAttribute('data-act');
@@ -1099,8 +1095,8 @@ document.addEventListener('pointerdown', e => {
   drag = { id: mod.dataset.id, mod, ghost, list, r, from: list.indexOf(mod), to: list.indexOf(mod), x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
     rects: new Map(list.map(m => [m, m.getBoundingClientRect()])), step: mod.getBoundingClientRect().height + 12, scroll0: main().scrollTop, day: null, gx: 0, gy: 0 };
   drag.raf = requestAnimationFrame(dragScroll);
-});
-document.addEventListener('pointermove', e => { if (drag) { drag.x = e.clientX; drag.y = e.clientY; } });
+  return true;
+}
 async function endDrag(cancel) {
   const d = drag; if (!d) return;
   // The floating card trails the pointer slightly; decide the drop from where the pointer was released.
@@ -1136,8 +1132,6 @@ async function endDrag(cancel) {
   cleanup();
   tryApply(p => { const f = findItem(p, d.id), items = f.day.items; items.splice(f.index, 1); items.splice(d.to, 0, f.item); }, { mode: 'none' });
 }
-document.addEventListener('pointerup', () => endDrag(false));
-document.addEventListener('pointercancel', () => endDrag(true));
 
 // ---------- Events ----------
 const ACTIONS = {
@@ -1152,8 +1146,8 @@ const ACTIONS = {
   more: el => moreMenu(el),
   theme: el => themeMenu(el),
   tab: el => { if (el.dataset.v !== state.view) go(`#/p/${pid()}/${el.dataset.v}`); },
-  undo: () => history(true),
-  redo: () => history(false),
+  undo: () => undoRedo(true),
+  redo: () => undoRedo(false),
   day: el => selectDay(el.dataset.id),
   'day-new': () => openDay(null),
   'day-edit': () => openDay(currentDay()),
@@ -1212,6 +1206,7 @@ function moveLeg(i, delta) {
 let suppressClick = false;
 document.addEventListener('click', e => {
   if (suppressClick) { suppressClick = false; e.preventDefault(); return; }
+  const dpBtn = e.target.closest('.dp-btn'); if (dpBtn) { e.preventDefault(); closeMenu(); openCalendar(dpBtn); return; }
   if (!e.target.closest('.menu') && !e.target.closest('[data-act="more"],[data-act="theme"],[data-act="item-menu"],[data-act="recall"],[data-act="project-menu"]')) closeMenu();
   const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
   if (el.dataset.act === 'check') { ACTIONS.check(el); return; }
@@ -1230,35 +1225,55 @@ function contextAt(target, point) {
   return true;
 }
 document.addEventListener('contextmenu', e => { if (e.target.closest('input,textarea,select')) return; if (contextAt(e.target, { x: e.clientX, y: e.clientY })) e.preventDefault(); });
-let pressTimer;
-document.addEventListener('pointerdown', e => {
-  if (e.pointerType !== 'touch' || e.target.closest('.drag-handle')) return;
-  clearTimeout(pressTimer);
+// Long-press on touch opens the context menu. movementX is not reported for touch in every browser, so
+// the press is cancelled by distance from where it started.
+let pressTimer = 0, pressStart = [0, 0];
+function startLongPress(e) {
   pressStart = [e.clientX, e.clientY];
-  pressTimer = setTimeout(() => { if (contextAt(e.target, { x: e.clientX, y: e.clientY })) { suppressClick = true; navigator.vibrate?.(8); } }, 520);
-}, { passive: true });
-// movementX is not reported for touch in every browser, so measure the distance from the press point.
-let pressStart = [0, 0];
-for (const ev of ['pointerup', 'pointercancel', 'pointermove']) document.addEventListener(ev, e => { if (ev !== 'pointermove' || Math.hypot(e.clientX - pressStart[0], e.clientY - pressStart[1]) > 8) clearTimeout(pressTimer); }, { passive: true });
+  pressTimer = setTimeout(() => { pressTimer = 0; if (contextAt(e.target, { x: e.clientX, y: e.clientY })) { suppressClick = true; navigator.vibrate?.(8); } }, 520);
+}
+function cancelLongPress() { if (pressTimer) { clearTimeout(pressTimer); pressTimer = 0; } }
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.themePick !== undefined) return setTheme(el.value);
   if (el.dataset.filter) { state[el.dataset.filter === 'type' ? 'filterType' : 'filterStatus'] = el.value; renderView('none'); Motion.stagger($$('.book-row, .book-empty'), 18); return; }
   if (dlg.contains(el) && el.hasAttribute('data-re')) { sync(); form.error = ''; renderForm(); }
 });
+// Capture phase so Esc can close the calendar before the dialog behind it sees the key.
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && dp) { e.preventDefault(); e.stopPropagation(); closePicker(); return; }
   if (e.key === 'Escape') { closeMenu(); if (drag) endDrag(true); }
   if (!dlg.open && e.key === 'Enter' && e.target.classList?.contains('card')) { e.preventDefault(); ACTIONS['item-edit'](e.target); return; }
   if (dlg.open && e.key === 'Enter' && e.target.matches('input:not([type="checkbox"])') && form?.save) { e.preventDefault(); form.save(); return; }
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
   if (!state.project || dlg.open || typing) return;
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
-  if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); history(true); }
-  else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); history(false); }
-});
+  if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); undoRedo(true); }
+  else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); undoRedo(false); }
+}, true);
+document.addEventListener('pointerdown', e => {
+  if (dp && !e.target.closest('.dp-pop, .dp-btn')) closePicker();
+  hideTip();
+  if (startDrag(e)) return;
+  if (e.pointerType === 'touch') { touchTip(e); startLongPress(e); }
+}, true);
+document.addEventListener('pointermove', e => {
+  if (drag) { drag.x = e.clientX; drag.y = e.clientY; return; }
+  if (pressTimer && Math.hypot(e.clientX - pressStart[0], e.clientY - pressStart[1]) > 8) cancelLongPress();
+  if (e.pointerType !== 'touch') hoverTip(e);
+}, { passive: true });
+document.addEventListener('pointerup', () => { cancelLongPress(); endDrag(false); });
+document.addEventListener('pointercancel', () => { cancelLongPress(); endDrag(true); });
+// Scrolling closes floating layers (unless the scroll happens inside them).
+document.addEventListener('scroll', e => {
+  hideTip();
+  if (menuEl && !e.target.closest?.('.menu')) closeMenu();
+  if (dp && !e.target.closest?.('.dp-pop')) closePicker(true);
+}, { capture: true, passive: true });
+let resizeTimer;
+addEventListener('resize', () => { closeMenu(); clearTimeout(resizeTimer); resizeTimer = setTimeout(measureSticky, 120); });
 addEventListener('hashchange', route);
-document.addEventListener('scroll', e => { if (!e.target.closest?.('.menu')) closeMenu(); }, true);
-matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
+darkMQ.addEventListener?.('change', applyTheme);
 
 (async () => {
   applyTheme(); shell();
