@@ -233,19 +233,9 @@ public sealed class BudgetChart : Canvas
             }
             if (sectors.Count == 0) { CompositionTarget.Rendering -= tick; EntrancePlaying = false; return; }
             double t = Math.Clamp((clock.Elapsed.TotalMilliseconds - Lead) / SweepMs, 0, 1);
-            Reveal(Bezier(t, .33, 1, .68, 1));
+            Reveal(Motion.Ease(t, .33, 1, .68, 1));
             if (t >= 1) { CompositionTarget.Rendering -= tick; EntrancePlaying = false; }
         };
         CompositionTarget.Rendering += tick;
-    }
-
-    // CSS-style cubic-bezier easing: solve x(s) = t for s by Newton steps, then return y(s).
-    static double Bezier(double t, double x1, double y1, double x2, double y2)
-    {
-        static double Curve(double s, double a, double b) => 3 * a * s * (1 - s) * (1 - s) + 3 * b * s * s * (1 - s) + s * s * s;
-        static double Slope(double s, double a, double b) => 3 * a * (1 - s) * (1 - s) + 6 * (b - a) * s * (1 - s) + 3 * (1 - b) * s * s;
-        double u = t;
-        for (int i = 0; i < 8; i++) { double d = Slope(u, x1, x2); if (Math.Abs(d) < 1e-6) break; u = Math.Clamp(u - (Curve(u, x1, x2) - t) / d, 0, 1); }
-        return Curve(u, y1, y2);
     }
 }

@@ -132,22 +132,54 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(SidebarToggle, open ? "\u6536\u8D77\u4FA7\u680F" : "\u5C55\u5F00\u4FA7\u680F");
         Motion.Swap(open ? SidebarExpandGlyph : SidebarCollapseGlyph, open ? SidebarCollapseGlyph : SidebarExpandGlyph, animate);
     }
-    // The sidebar width is animated frame by frame, so the editing area keeps its right edge and only its
-    // left edge moves. SplitView's own compact open/close resized the content at once and then slid it,
-    // which made everything right-aligned jump by the pane width before settling.
-    const double PaneOpen = 236, PaneCompact = 56;
-    Microsoft.UI.Xaml.Media.Animation.Storyboard? paneMotion;
+    // Sidebar toggle without per-frame layout. The column reserves 56 or 236 and the content re-lays out once;
+    // the sidebar lies above the content and slides on the compositor (an inset clip, with the toggle button
+    // riding its edge), at the display's full refresh rate. Opening: the drawer slides out over the content,
+    // then the content takes the space beneath it. Closing: the content takes the space beneath the drawer at
+    // once, then the drawer slides away. The content's right edge never moves, and its one reflow happens where
+    // the drawer covers it.
+    const double PaneOpen = 236, PaneCompact = 56, PaneMs = 260;
+    int paneTicket; double paneShown = PaneOpen, paneFrom, paneTo = PaneOpen;
+    System.Diagnostics.Stopwatch? paneClock;
+    Microsoft.UI.Composition.InsetClip? paneClip;
+    bool PaneMoving => paneClock != null;
+    double PaneTarget => paneTo;
+    double PaneShownNow() => paneClock == null ? paneShown : paneFrom + (paneTo - paneFrom) * Motion.Ease(Math.Min(1, paneClock.Elapsed.TotalMilliseconds / PaneMs), .1, .9, .2, 1);
     void UpdatePane()
     {
-        double target = ViewModel.SidebarVisible ? PaneOpen : PaneCompact, current = Shell.OpenPaneLength;
-        // Continue from wherever an interrupted animation left the pane.
-        paneMotion?.Stop(); paneMotion = null; Shell.OpenPaneLength = current;
-        if (Math.Abs(current - target) < .5 || !Motion.Enabled || !Root.IsLoaded) { Shell.OpenPaneLength = target; return; }
-        var slide = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation { From = current, To = target, Duration = TimeSpan.FromMilliseconds(250), EnableDependentAnimation = true, EasingFunction = new Microsoft.UI.Xaml.Media.Animation.ExponentialEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut, Exponent = 5 } };
-        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(slide, Shell); Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(slide, "OpenPaneLength");
-        var storyboard = new Microsoft.UI.Xaml.Media.Animation.Storyboard(); storyboard.Children.Add(slide); paneMotion = storyboard;
-        storyboard.Completed += (_, _) => { if (paneMotion != storyboard) return; Shell.OpenPaneLength = target; storyboard.Stop(); paneMotion = null; PositionSearch(); };
-        storyboard.Begin();
+        bool open = ViewModel.SidebarVisible; double target = open ? PaneOpen : PaneCompact, from = PaneShownNow();
+        int ticket = ++paneTicket;
+        var pane = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PaneHost); var compositor = pane.Compositor;
+        var backdrop = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PaneBackdrop);
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(SidebarToggle, true);
+        var toggle = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(SidebarToggle);
+        if (paneClip == null) { paneClip = compositor.CreateInsetClip(); pane.Clip = paneClip; backdrop.Opacity = 0; }
+        paneFrom = from; paneTo = target;
+        void Settle(bool fade)
+        {
+            paneClock = null; paneShown = target;
+            PaneColumn.Width = new GridLength(target); PaneHost.Width = target;
+            paneClip.StopAnimation("RightInset"); paneClip.RightInset = 0;
+            toggle.StopAnimation("Translation"); toggle.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
+            ProjectList.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            backdrop.StopAnimation("Opacity");
+            if (fade) { var out_ = compositor.CreateScalarKeyFrameAnimation(); out_.InsertKeyFrame(1, 0); out_.Duration = TimeSpan.FromMilliseconds(140); backdrop.StartAnimation("Opacity", out_); }
+            else backdrop.Opacity = 0;
+            PositionSearch(false);
+        }
+        if (Math.Abs(from - target) < .5 || !Motion.Enabled || !Root.IsLoaded) { Settle(false); return; }
+        // Overlay phase: the sidebar is laid out at full width over the content and clipped to what is shown.
+        PaneHost.Width = PaneOpen; ProjectList.Visibility = Visibility.Visible;
+        if (!open) PaneColumn.Width = new GridLength(PaneCompact);
+        backdrop.StopAnimation("Opacity"); backdrop.Opacity = 1;
+        paneClock = System.Diagnostics.Stopwatch.StartNew();
+        var ease = compositor.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(.1f, .9f), new System.Numerics.Vector2(.2f, 1));
+        var inset = compositor.CreateScalarKeyFrameAnimation(); inset.InsertKeyFrame(0, (float)(PaneOpen - from)); inset.InsertKeyFrame(1, (float)(PaneOpen - target), ease); inset.Duration = TimeSpan.FromMilliseconds(PaneMs);
+        var ride = compositor.CreateVector3KeyFrameAnimation(); ride.InsertKeyFrame(0, new System.Numerics.Vector3((float)(from - PaneOpen), 0, 0)); ride.InsertKeyFrame(1, new System.Numerics.Vector3((float)(target - PaneOpen), 0, 0), ease); ride.Duration = TimeSpan.FromMilliseconds(PaneMs);
+        var batch = compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
+        paneClip.StartAnimation("RightInset", inset); toggle.StartAnimation("Translation", ride);
+        batch.End(); batch.Completed += (_, _) => { if (ticket == paneTicket) Settle(true); };
+        PositionSearch(true);
     }
     void UpdateUi() { UpdatePane(); UpdateSidebarGlyph(); Title = ViewModel.Title + " · 旅行规划"; EmptyState.Visibility = ViewModel.HasProject ? Visibility.Collapsed : Visibility.Visible; ItineraryPage.Visibility = ViewModel.HasProject && ViewModel.View == "itinerary" ? Visibility.Visible : Visibility.Collapsed; BudgetPage.Visibility = ViewModel.HasProject && ViewModel.View == "budget" ? Visibility.Visible : Visibility.Collapsed; BookingsPage.Visibility = ViewModel.HasProject && ViewModel.View == "bookings" ? Visibility.Visible : Visibility.Collapsed; ItineraryTab.IsChecked = ViewModel.View == "itinerary"; BudgetTab.IsChecked = ViewModel.View == "budget"; BookingsTab.IsChecked = ViewModel.View == "bookings"; }
     void RefreshThemeSurfaces(DependencyObject parent)
