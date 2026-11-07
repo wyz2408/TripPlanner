@@ -363,10 +363,10 @@
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                   <!-- Cards keep their own height (Top) so a long day list never stretches the category card into blank space. -->
                   <Border Style="{StaticResource PanelCardStyle}" Padding="20" VerticalAlignment="Top">
-                    <StackPanel Spacing="20"><TextBlock Text="费用分类" Style="{StaticResource SectionHeadingStyle}"/><views:BudgetChart Data="{Binding Categories}" Mode="Categories"/></StackPanel>
+                    <StackPanel Spacing="20"><TextBlock Text="费用分类" Style="{StaticResource SectionHeadingStyle}"/><views:BudgetChart x:Name="CategoryChart" Data="{Binding Categories}" Mode="Categories"/></StackPanel>
                   </Border>
                   <Border Grid.Column="1" Style="{StaticResource PanelCardStyle}" Padding="20" VerticalAlignment="Top">
-                    <StackPanel Spacing="20"><StackPanel Spacing="4"><TextBlock Text="每日费用" Style="{StaticResource SectionHeadingStyle}"/><TextBlock Text="合计（人民币）" Style="{StaticResource CaptionStyle}"/></StackPanel><views:BudgetChart Data="{Binding DailyCosts}" Height="230"/><ScrollViewer MaxHeight="408" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,0"><ItemsControl ItemsSource="{Binding DailyCosts}"><ItemsControl.ItemTemplate><DataTemplate>
+                    <StackPanel Spacing="20"><StackPanel Spacing="4"><TextBlock Text="每日费用" Style="{StaticResource SectionHeadingStyle}"/><TextBlock Text="合计（人民币）" Style="{StaticResource CaptionStyle}"/></StackPanel><views:BudgetChart x:Name="DailyChart" Data="{Binding DailyCosts}" Height="230"/><ScrollViewer MaxHeight="408" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,0"><ItemsControl ItemsSource="{Binding DailyCosts}"><ItemsControl.ItemTemplate><DataTemplate>
 <Grid Padding="8,12" ColumnSpacing="18" Background="Transparent" views:InstantTip.FollowPointer="True" views:InstantTip.Text="{Binding Original}"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
 <TextBlock Text="{Binding Label}" TextWrapping="Wrap"/><TextBlock Grid.Column="1" Text="{Binding Renminbi}"/>
 </Grid></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></ScrollViewer></StackPanel>

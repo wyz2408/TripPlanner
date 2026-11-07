@@ -114,6 +114,7 @@ public sealed partial class MainWindow : Window
                 UIElement page = ViewModel.View == "budget" ? BudgetPage : BookingsPage;
                 Motion.Reposition(page, 10);
                 Motion.Fade(page, .75f);
+                if (ViewModel.View == "budget") { CategoryChart.PlayEntrance(); DailyChart.PlayEntrance(); }
             }
         });
     }

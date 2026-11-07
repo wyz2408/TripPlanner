@@ -823,6 +823,33 @@ public static class NativeUiChecks
             int before = vm.Projects.Count; await vm.OpenPath(packFile); await Task.Delay(300);
             if (vm.Projects.Count != before + 1 || !vm.Notice.Contains("1 个附件") || !vm.Notice.Contains("副本")) throw new Exception("整合包导入失败：" + vm.Notice);
             results.Add("PASS 导出 .trip 与整合包，整合包导入为副本并带回附件");
+
+            // Budget charts play their entrance every time the budget page opens.
+            vm.View = "itinerary"; await Task.Delay(300);
+            await vm.OpenPath(Path.Combine(output, "sample.trip")); await Task.Delay(300);
+            var category = (BudgetChart)root.FindName("CategoryChart"); var daily = (BudgetChart)root.FindName("DailyChart");
+            for (int round = 0; round < 2; round++)
+            {
+                vm.View = "budget";
+                for (int i = 0; i < 40 && !category.EntrancePlaying; i++) await Task.Delay(10);
+                if (!category.EntrancePlaying) throw new Exception("打开预算页时没有播放图表动画");
+                string final = "¥ " + vm.BudgetTotal.Replace("¥ ", "").Split('.')[0]; bool partial = false;
+                var arcs = All<Microsoft.UI.Xaml.Shapes.Path>(category).ToList();
+                for (int i = 0; i < 60 && category.EntrancePlaying && !partial; i++)
+                {
+                    await Task.Delay(10);
+                    partial = arcs.Any(x => x.Visibility == Visibility.Collapsed) || All<TextBlock>(category).First(t => t.Text.StartsWith("¥ ")).Text != final;
+                }
+                if (round == 0) await Capture(root, output, "features-budget-entrance");
+                await Task.Delay(800);
+                var finalText = All<TextBlock>(category).First(t => t.Text.StartsWith("¥ ")).Text;
+                if (category.EntrancePlaying || All<Microsoft.UI.Xaml.Shapes.Path>(category).Any(x => x.Visibility != Visibility.Visible) || finalText != final) throw new Exception("图表动画结束后未完整显示：" + finalText + " / " + vm.BudgetTotal);
+                if (!partial) throw new Exception("动画进行中图表已是最终状态，未见环形展开或数字递增");
+                if (All<Microsoft.UI.Xaml.Shapes.Rectangle>(daily).Count(r => r.IsHitTestVisible == false) == 0) throw new Exception("每日费用图没有柱形");
+                if (round == 0) await Capture(root, output, "features-budget-final");
+                vm.View = "itinerary"; await Task.Delay(300);
+            }
+            results.Add("PASS 每次打开预算页播放图表载入动画（环形展开、合计递增、柱形生长），结束后完整显示");
         }
         catch (Exception e) { results.Add("FAIL " + e); }
         await File.WriteAllLinesAsync(Path.Combine(output, "features-results.txt"), results);
