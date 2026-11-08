@@ -62,6 +62,16 @@ public static class Motion
         outgoing.StartAnimation("Opacity", Fade(0, 120)); outgoing.StartAnimation("Scale", Scale(1, .7f, 160));
         incoming.StartAnimation("Opacity", Fade(1, 220)); incoming.StartAnimation("Scale", Scale(.7f, 1, 260));
     }
+    // Progress of a critically damped spring (no bounce), as SwiftUI's default .smooth spring: starts at rest,
+    // accelerates, then settles into place without overshoot. `duration` is the perceptual duration (seconds);
+    // the stiffness follows Apple's definition, omega = 2 pi / duration. Composition springs with DampingRatio 1
+    // and Period = duration follow the same curve.
+    public static double Spring(double seconds, double duration)
+    {
+        if (seconds <= 0) return 0;
+        double w = 2 * Math.PI / duration, x = w * seconds;
+        return 1 - (1 + x) * Math.Exp(-x);
+    }
     // CSS-style cubic-bezier easing evaluated on the CPU (Newton steps on x, then y), matching the compositor curve.
     public static double Ease(double t, double x1, double y1, double x2, double y2)
     {
