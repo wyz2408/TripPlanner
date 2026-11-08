@@ -213,7 +213,7 @@
                 </ListView.Header>
                 <ListView.ItemsPanel>
                   <ItemsPanelTemplate>
-                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepScrollOffset" CacheLength="1" />
+                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepScrollOffset" CacheLength="0.5" />
                   </ItemsPanelTemplate>
                 </ListView.ItemsPanel>
                 <ListView.ItemContainerStyle>

@@ -172,14 +172,14 @@ public sealed class BudgetChart : Canvas
         }
     }
 
-    // Arc geometry for the current reveal (1 = whole ring), from the current centre and radius.
+    // Arc geometry for the current reveal (1 = whole ring), from the current centre and radius. All segments
+    // grow together, each from its own start angle to its own end.
     void Reveal(double progress)
     {
         reveal = progress;
-        double shown = progress * 2 * Math.PI, origin = -Math.PI / 2;
         foreach (var (path, figure, arc, start, sweep) in sectors)
         {
-            double visible = Math.Clamp(shown - (start - origin), 0, sweep);
+            double visible = sweep * Math.Clamp(progress, 0, 1);
             path.Visibility = visible <= 0 ? Visibility.Collapsed : Visibility.Visible; if (visible <= 0) continue;
             double end = start + visible;
             figure.StartPoint = new Point(cx + radius * Math.Cos(start), cy + radius * Math.Sin(start));
@@ -188,12 +188,12 @@ public sealed class BudgetChart : Canvas
         if (centreTotal is { } c) c.Text.Text = "¥ " + (progress >= 1 ? c.Total : Math.Round(c.Total * progress)).ToString("N0");
     }
 
-    // Load animation, after mature chart libraries (ECharts, Chart.js: about 1 s, cubic ease-out): the ring
-    // sweeps clockwise from 12 o’clock while the total counts up, legend rows rise in after it, and the daily
+    // Load animation, after mature chart libraries (ECharts, Chart.js; cubic ease-out), tuned a little quicker:
+    // every ring segment grows from its own start at once while the total counts up, legend rows rise in, and the daily
     // bars rise from the baseline left to right. Bars are uncovered by an inset clip rather than scaled, so
     // their rounded tops are never stretched. Everything is hidden in the frame it is drawn and starts a beat
     // after the first rendered frame, so the slow first layout of the page cannot eat into the motion.
-    const double Lead = 120, SweepMs = 1000, BarMs = 900, LegendMs = 420;
+    const double Lead = 60, SweepMs = 700, BarMs = 650, LegendMs = 320;
     void StartEntrance()
     {
         int ticket = ++entranceTicket;
@@ -219,12 +219,12 @@ public sealed class BudgetChart : Canvas
                 for (int i = 0; i < clips.Count; i++)
                 {
                     var rise = compositor.CreateScalarKeyFrameAnimation(); rise.InsertKeyFrame(0, clips[i].Height); rise.InsertKeyFrame(1, 0, ease);
-                    rise.Duration = TimeSpan.FromMilliseconds(BarMs); rise.DelayTime = TimeSpan.FromMilliseconds(Lead + Math.Min(i * 40, 360)); rise.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                    rise.Duration = TimeSpan.FromMilliseconds(BarMs); rise.DelayTime = TimeSpan.FromMilliseconds(Lead + Math.Min(i * 30, 270)); rise.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
                     clips[i].Clip.StartAnimation("TopInset", rise);
                 }
                 for (int i = 0; i < rising.Count; i++)
                 {
-                    double delay = Lead + SweepMs * .45 + Math.Min(i / 3 * 60, 360);
+                    double delay = Lead + SweepMs * .4 + Math.Min(i / 3 * 45, 270);
                     var move = compositor.CreateVector3KeyFrameAnimation(); move.InsertKeyFrame(0, new Vector3(0, 8, 0)); move.InsertKeyFrame(1, Vector3.Zero, ease);
                     var fade = compositor.CreateScalarKeyFrameAnimation(); fade.InsertKeyFrame(0, 0); fade.InsertKeyFrame(1, 1, ease);
                     foreach (var a in new KeyFrameAnimation[] { move, fade }) { a.Duration = TimeSpan.FromMilliseconds(LegendMs); a.DelayTime = TimeSpan.FromMilliseconds(delay); a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; }

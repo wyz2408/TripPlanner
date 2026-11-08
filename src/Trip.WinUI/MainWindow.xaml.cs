@@ -133,10 +133,11 @@ public sealed partial class MainWindow : Window
         Motion.Swap(open ? SidebarExpandGlyph : SidebarCollapseGlyph, open ? SidebarCollapseGlyph : SidebarExpandGlyph, animate);
     }
     // The sidebar width changes step by step, so the editing area keeps its right edge and only its left edge
-    // moves with the sidebar. Each step re-lays out the page, which takes most of a 60 Hz frame; steps are
-    // therefore placed on a steady 60 Hz grid (positions from the Fluent decelerate curve, whole pixels), as
-    // an even cadence looks smoother than faster but uneven frames on high-refresh displays.
-    const double PaneOpen = 236, PaneCompact = 56, PaneMs = 250, PaneStepMs = 1000d / 60;
+    // moves with the sidebar. Each step re-lays out the page. Steps are evenly spaced (positions from the Fluent
+    // decelerate curve, whole pixels) at an interval matched to the display: the shortest whole number of
+    // refreshes that a step actually takes on this page and machine. A light page then moves every refresh;
+    // a heavy one moves at an even, slower beat instead of landing some steps a frame late.
+    const double PaneOpen = 236, PaneCompact = 56, PaneMs = 250;
     EventHandler<object>? paneTick;
     bool PaneAnimating => paneTick != null;
     void StopPane() { if (paneTick == null) return; Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= paneTick; paneTick = null; }
@@ -145,14 +146,21 @@ public sealed partial class MainWindow : Window
         double target = ViewModel.SidebarVisible ? PaneOpen : PaneCompact, from = Shell.OpenPaneLength;
         StopPane(); // an interrupted toggle continues from where the pane is now
         if (Math.Abs(from - target) < .5 || !Motion.Enabled || !Root.IsLoaded) { Shell.OpenPaneLength = target; PositionSearch(); return; }
-        var clock = System.Diagnostics.Stopwatch.StartNew(); double applied = 0;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double lastTick = -1, refresh = double.MaxValue, interval = 0, planned = 0, appliedAt = -1; int steps = 0;
         paneTick = (_, _) =>
         {
-            double now = clock.Elapsed.TotalMilliseconds, step = now >= PaneMs ? PaneMs : Math.Floor(now / PaneStepMs) * PaneStepMs;
-            if (step <= applied) return;
-            applied = step;
-            Shell.OpenPaneLength = Math.Round(from + (target - from) * Motion.Ease(step / PaneMs, .1, .9, .2, 1));
-            if (step >= PaneMs) { StopPane(); Shell.OpenPaneLength = target; PositionSearch(); }
+            double now = clock.Elapsed.TotalMilliseconds;
+            if (lastTick >= 0) refresh = Math.Min(refresh, now - lastTick); // shortest gap between frames = display refresh
+            lastTick = now;
+            // The first tick after a step shows how long that step took; the first step is skipped as it also
+            // carries one-off work. The interval only grows, so the beat stays even once settled.
+            if (appliedAt >= 0) { if (steps > 1 && refresh < double.MaxValue) interval = Math.Max(interval, Math.Ceiling((now - appliedAt) / refresh - .2) * refresh); appliedAt = -1; }
+            if (now < PaneMs && now < planned + interval) return;
+            planned = now >= PaneMs ? PaneMs : now >= planned + 2 * interval ? now : planned + interval;
+            Shell.OpenPaneLength = Math.Round(from + (target - from) * Motion.Ease(planned / PaneMs, .1, .9, .2, 1));
+            appliedAt = now; steps++;
+            if (planned >= PaneMs) { StopPane(); Shell.OpenPaneLength = target; PositionSearch(); }
         };
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += paneTick;
     }
