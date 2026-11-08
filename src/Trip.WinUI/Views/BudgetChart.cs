@@ -188,12 +188,14 @@ public sealed class BudgetChart : Canvas
         if (centreTotal is { } c) c.Text.Text = "¥ " + (progress >= 1 ? c.Total : Math.Round(c.Total * progress)).ToString("N0");
     }
 
-    // Load animation, after mature chart libraries (ECharts, Chart.js; cubic ease-out), tuned a little quicker:
-    // every ring segment grows from its own start at once while the total counts up, legend rows rise in, and the daily
-    // bars rise from the baseline left to right. Bars are uncovered by an inset clip rather than scaled, so
-    // their rounded tops are never stretched. Everything is hidden in the frame it is drawn and starts a beat
-    // after the first rendered frame, so the slow first layout of the page cannot eat into the motion.
-    const double Lead = 60, SweepMs = 700, BarMs = 650, LegendMs = 320;
+    // Load animation, quick and with acceleration, as in lively dashboards: growth uses an accelerate-then-settle
+    // curve (slow start, fast middle, soft landing) rather than a flat ease-out, and the ring springs in from 85%
+    // with a slight overshoot while every segment grows from its own start at once and the total counts up.
+    // Daily bars rise from the baseline left to right on the same curve (uncovered by an inset clip, so their
+    // rounded tops are never stretched); legend rows rise in with a small overshoot. Everything is hidden in the
+    // frame it is drawn and starts just after the first rendered frame, so a slow first layout cannot eat into it.
+    const double Lead = 40, GrowMs = 520, BarMs = 480, LegendMs = 300;
+    static readonly (double X1, double Y1, double X2, double Y2) Grow = (.6, 0, .2, 1);
     void StartEntrance()
     {
         int ticket = ++entranceTicket;
@@ -205,6 +207,8 @@ public sealed class BudgetChart : Canvas
             visual.Clip = clip; clips.Add((visual, clip, (float)bar.Height));
         }
         var rising = legend.SelectMany(row => row).Select(e => { ElementCompositionPreview.SetIsTranslationEnabled(e, true); var v = ElementCompositionPreview.GetElementVisual(e); v.Opacity = 0; return v; }).ToList();
+        // Ring segments are drawn in chart coordinates, so the ring centre is their common scale centre.
+        var rings = sectors.Select(s => { var v = ElementCompositionPreview.GetElementVisual(s.Path); v.CenterPoint = new Vector3((float)cx, (float)cy, 0); v.Scale = new Vector3(.85f, .85f, 1); return v; }).ToList();
         if (sectors.Count > 0) Reveal(0);
         EntrancePlaying = true;
         System.Diagnostics.Stopwatch? clock = null;
@@ -215,25 +219,35 @@ public sealed class BudgetChart : Canvas
             if (clock == null)
             {
                 clock = System.Diagnostics.Stopwatch.StartNew();
-                var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(.33f, 1), new Vector2(.68f, 1));
+                var grow = compositor.CreateCubicBezierEasingFunction(new Vector2((float)Grow.X1, (float)Grow.Y1), new Vector2((float)Grow.X2, (float)Grow.Y2));
+                var settle = compositor.CreateCubicBezierEasingFunction(new Vector2(.34f, 1.56f), new Vector2(.64f, 1));
+                var soft = compositor.CreateCubicBezierEasingFunction(new Vector2(.22f, 1), new Vector2(.36f, 1));
+                TimeSpan Ms(double value) => TimeSpan.FromMilliseconds(value);
+                foreach (var ring in rings)
+                {
+                    var spring = compositor.CreateSpringVector3Animation();
+                    spring.InitialValue = new Vector3(.85f, .85f, 1); spring.FinalValue = Vector3.One;
+                    spring.DampingRatio = .55f; spring.Period = Ms(55); spring.DelayTime = Ms(Lead); spring.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                    ring.StartAnimation("Scale", spring);
+                }
                 for (int i = 0; i < clips.Count; i++)
                 {
-                    var rise = compositor.CreateScalarKeyFrameAnimation(); rise.InsertKeyFrame(0, clips[i].Height); rise.InsertKeyFrame(1, 0, ease);
-                    rise.Duration = TimeSpan.FromMilliseconds(BarMs); rise.DelayTime = TimeSpan.FromMilliseconds(Lead + Math.Min(i * 30, 270)); rise.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                    var rise = compositor.CreateScalarKeyFrameAnimation(); rise.InsertKeyFrame(0, clips[i].Height); rise.InsertKeyFrame(1, 0, grow);
+                    rise.Duration = Ms(BarMs); rise.DelayTime = Ms(Lead + Math.Min(i * 25, 200)); rise.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
                     clips[i].Clip.StartAnimation("TopInset", rise);
                 }
                 for (int i = 0; i < rising.Count; i++)
                 {
-                    double delay = Lead + SweepMs * .4 + Math.Min(i / 3 * 45, 270);
-                    var move = compositor.CreateVector3KeyFrameAnimation(); move.InsertKeyFrame(0, new Vector3(0, 8, 0)); move.InsertKeyFrame(1, Vector3.Zero, ease);
-                    var fade = compositor.CreateScalarKeyFrameAnimation(); fade.InsertKeyFrame(0, 0); fade.InsertKeyFrame(1, 1, ease);
-                    foreach (var a in new KeyFrameAnimation[] { move, fade }) { a.Duration = TimeSpan.FromMilliseconds(LegendMs); a.DelayTime = TimeSpan.FromMilliseconds(delay); a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; }
+                    double delay = Lead + GrowMs * .35 + Math.Min(i / 3 * 40, 240);
+                    var move = compositor.CreateVector3KeyFrameAnimation(); move.InsertKeyFrame(0, new Vector3(0, 10, 0)); move.InsertKeyFrame(1, Vector3.Zero, settle);
+                    var fade = compositor.CreateScalarKeyFrameAnimation(); fade.InsertKeyFrame(0, 0); fade.InsertKeyFrame(1, 1, soft);
+                    foreach (var a in new KeyFrameAnimation[] { move, fade }) { a.Duration = Ms(LegendMs); a.DelayTime = Ms(delay); a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; }
                     rising[i].StartAnimation("Translation", move); rising[i].StartAnimation("Opacity", fade);
                 }
             }
             if (sectors.Count == 0) { CompositionTarget.Rendering -= tick; EntrancePlaying = false; return; }
-            double t = Math.Clamp((clock.Elapsed.TotalMilliseconds - Lead) / SweepMs, 0, 1);
-            Reveal(Motion.Ease(t, .33, 1, .68, 1));
+            double t = Math.Clamp((clock.Elapsed.TotalMilliseconds - Lead) / GrowMs, 0, 1);
+            Reveal(Motion.Ease(t, Grow.X1, Grow.Y1, Grow.X2, Grow.Y2));
             if (t >= 1) { CompositionTarget.Rendering -= tick; EntrancePlaying = false; }
         };
         CompositionTarget.Rendering += tick;
