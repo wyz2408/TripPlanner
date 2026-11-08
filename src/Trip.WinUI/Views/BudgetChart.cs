@@ -189,13 +189,18 @@ public sealed class BudgetChart : Canvas
         if (centreTotal is { } c) c.Text.Text = "¥ " + (progress >= 1 ? c.Total : Math.Round(c.Total * progress)).ToString("N0");
     }
 
-    // Load animation in Apple's motion style: short, purposeful, and driven by critically damped springs (bounce 0,
-    // SwiftUI's default .smooth spring), which start from rest, accelerate and settle without any overshoot. The ring
-    // sweeps clockwise while the total counts up; daily bars rise from the baseline left to right (uncovered by an
-    // inset clip, so their rounded tops are never stretched); legend rows fade up a few pixels. Everything is hidden
-    // in the frame it is drawn and starts just after the first rendered frame, so a slow first layout cannot eat
-    // into it. Durations are perceptual spring durations in seconds.
-    const double Lead = 30, RingSpring = .4, BarSpring = .35, LegendSpring = .3;
+    // Load animation in Apple's motion style: short, purposeful, and following a critically damped spring (bounce 0,
+    // SwiftUI's default .smooth spring, 0.5 s), which starts from rest, accelerates and settles without overshoot.
+    // Every part follows exactly the same curve: the ring sweeps clockwise while the total counts up, the category
+    // rows fade up together with it (same start, same end), and daily bars rise from the baseline left to right
+    // (uncovered by an inset clip, so their rounded tops are never stretched). The compositor gets the curve as
+    // sampled keyframes rather than its own spring, whose slow settling tail made the bars and rows drag on.
+    // Everything is hidden in the frame it is drawn and starts just after the first rendered frame.
+    const double Lead = 30, SpringSeconds = .5;
+    // A no-bounce spring approaches its target asymptotically; it is treated as finished at 99.8 %, which is
+    // reached at about 1.37 x the perceptual duration.
+    static readonly double SettleSeconds = 1.37 * SpringSeconds;
+    static double Curve(double fraction) => fraction >= 1 ? 1 : Motion.Spring(fraction * SettleSeconds, SpringSeconds);
     void StartEntrance()
     {
         int ticket = ++entranceTicket;
@@ -217,32 +222,29 @@ public sealed class BudgetChart : Canvas
             if (clock == null)
             {
                 clock = System.Diagnostics.Stopwatch.StartNew();
-                TimeSpan Ms(double value) => TimeSpan.FromMilliseconds(value);
-                T Smooth<T>(T animation, double duration, double delay) where T : NaturalMotionAnimation
+                var linear = compositor.CreateLinearEasingFunction();
+                const int samples = 24;
+                void Timing(KeyFrameAnimation a, double delay) { a.Duration = TimeSpan.FromSeconds(SettleSeconds); a.DelayTime = TimeSpan.FromMilliseconds(delay); a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; }
+                ScalarKeyFrameAnimation Scalar(float from, float to, double delay)
                 {
-                    switch (animation) { case SpringScalarNaturalMotionAnimation s: s.DampingRatio = 1; s.Period = TimeSpan.FromSeconds(duration); break; case SpringVector3NaturalMotionAnimation v: v.DampingRatio = 1; v.Period = TimeSpan.FromSeconds(duration); break; }
-                    animation.DelayTime = Ms(delay); animation.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; return animation;
+                    var a = compositor.CreateScalarKeyFrameAnimation();
+                    for (int k = 0; k <= samples; k++) { double f = (double)k / samples; a.InsertKeyFrame((float)f, from + (to - from) * (float)Curve(f), linear); }
+                    Timing(a, delay); return a;
                 }
-                for (int i = 0; i < clips.Count; i++)
+                Vector3KeyFrameAnimation Vector(Vector3 from, Vector3 to, double delay)
                 {
-                    var rise = Smooth(compositor.CreateSpringScalarAnimation(), BarSpring, Lead + Math.Min(i * 20, 160));
-                    rise.InitialValue = clips[i].Height; rise.FinalValue = 0;
-                    clips[i].Clip.StartAnimation("TopInset", rise);
+                    var a = compositor.CreateVector3KeyFrameAnimation();
+                    for (int k = 0; k <= samples; k++) { double f = (double)k / samples; a.InsertKeyFrame((float)f, Vector3.Lerp(from, to, (float)Curve(f)), linear); }
+                    Timing(a, delay); return a;
                 }
-                for (int i = 0; i < rising.Count; i++)
-                {
-                    double delay = Lead + 120 + Math.Min(i / 3 * 30, 180);
-                    var move = Smooth(compositor.CreateSpringVector3Animation(), LegendSpring, delay); move.InitialValue = new Vector3(0, 6, 0); move.FinalValue = Vector3.Zero;
-                    var fade = Smooth(compositor.CreateSpringScalarAnimation(), LegendSpring, delay); fade.InitialValue = 0; fade.FinalValue = 1;
-                    rising[i].StartAnimation("Translation", move); rising[i].StartAnimation("Opacity", fade);
-                }
+                for (int i = 0; i < clips.Count; i++) clips[i].Clip.StartAnimation("TopInset", Scalar(clips[i].Height, 0, Lead + Math.Min(i * 15, 120)));
+                // Category rows move with the ring: same start, same curve, same end.
+                foreach (var row in rising) { row.StartAnimation("Translation", Vector(new Vector3(0, 6, 0), Vector3.Zero, Lead)); row.StartAnimation("Opacity", Scalar(0, 1, Lead)); }
             }
             if (sectors.Count == 0) { CompositionTarget.Rendering -= tick; EntrancePlaying = false; return; }
-            double p = Motion.Spring((clock.Elapsed.TotalMilliseconds - Lead) / 1000, RingSpring);
-            // A spring approaches its target asymptotically; finish once the remainder is invisible.
-            if (p > .998) p = 1;
-            Reveal(p);
-            if (p >= 1) { CompositionTarget.Rendering -= tick; EntrancePlaying = false; }
+            double f = Math.Clamp((clock.Elapsed.TotalMilliseconds - Lead) / 1000 / SettleSeconds, 0, 1);
+            Reveal(Curve(f));
+            if (f >= 1) { CompositionTarget.Rendering -= tick; EntrancePlaying = false; }
         };
         CompositionTarget.Rendering += tick;
     }
