@@ -109,7 +109,7 @@ public sealed class WorkspaceStore
     static void WriteNow(string path, string raw)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!); var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try { File.WriteAllText(temp, raw, new UTF8Encoding(false)); File.Move(temp, path, true); } finally { if (File.Exists(temp)) File.Delete(temp); }
+        try { File.WriteAllText(temp, raw, new UTF8Encoding(false)); SafeFile.Commit(temp, path); } finally { if (File.Exists(temp)) File.Delete(temp); }
     }
     static void Recycle(string path, bool folder)
     {
@@ -123,7 +123,7 @@ public sealed class WorkspaceStore
     public static async Task AtomicWrite(string path, string raw)
     {
         var directory = Path.GetDirectoryName(Path.GetFullPath(path))!; Directory.CreateDirectory(directory); var temp = Path.Combine(directory, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
-        try { await using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough)) { var bytes = new UTF8Encoding(false, true).GetBytes(raw); await stream.WriteAsync(bytes); stream.Flush(true); } if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path); }
+        try { await using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough)) { var bytes = new UTF8Encoding(false, true).GetBytes(raw); await stream.WriteAsync(bytes); stream.Flush(true); } await SafeFile.CommitAsync(temp, path); }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
     static async Task<(JsonObject Project, string Hash)> ReadFile(string path)

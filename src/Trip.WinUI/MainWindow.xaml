@@ -3,6 +3,7 @@
     <Grid.Resources>
       <local:BoolVisibility x:Key="Visible" />
       <local:BoolOpacity x:Key="Shown" />
+      <local:CountVisibility x:Key="HasItems" />
       <local:ViewVisibility x:Key="ViewVisible" />
       <local:ModuleColor x:Key="ModuleColor" />
       <local:SelectedProjectBrush x:Key="ProjectBrush" />
@@ -30,16 +31,9 @@
         </AutoSuggestBox.ItemTemplate>
       </AutoSuggestBox>
     </Grid>
-    <!-- The sidebar column reserves 56 or 236 and changes once per toggle. The sidebar itself (PaneHost) lies above
-         the content and slides on the compositor, so no animation frame re-lays out the page; see UpdatePane. -->
-    <Grid Grid.Row="1" x:Name="Shell">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition x:Name="PaneColumn" Width="236" />
-        <ColumnDefinition Width="*" />
-      </Grid.ColumnDefinitions>
-      <Grid x:Name="PaneHost" Grid.ColumnSpan="2" Canvas.ZIndex="1" HorizontalAlignment="Left" Width="236">
-        <!-- Shown only while the sidebar overlaps the content during a toggle. -->
-        <Border x:Name="PaneBackdrop" IsHitTestVisible="False" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,1,0" />
+    <!-- Always-open inline pane whose width code animates (56 collapsed, 236 expanded); see UpdatePane. -->
+    <SplitView Grid.Row="1" x:Name="Shell" IsPaneOpen="True" DisplayMode="Inline" OpenPaneLength="236" PaneBackground="Transparent">
+      <SplitView.Pane>
         <Grid x:Name="PaneContent" HorizontalAlignment="Stretch" Padding="10,12,10,14" RowSpacing="12">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -73,7 +67,7 @@
             </Button>
           </StackPanel>
           <Border Grid.Row="2" Height="1" VerticalAlignment="Top" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
-          <ScrollViewer x:Name="ProjectList" Grid.Row="2" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <ScrollViewer Grid.Row="2" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="{Binding SidebarVisible,Converter={StaticResource Visible}}">
             <ItemsControl ItemsSource="{Binding Projects}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
@@ -97,8 +91,8 @@
             </StackPanel>
           </Button>
         </Grid>
-      </Grid>
-      <Grid Grid.Column="1" Background="Transparent">
+      </SplitView.Pane>
+      <Grid Background="Transparent">
         <Grid x:Name="EditorHost" Padding="24,12,24,12" RowSpacing="18">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -219,7 +213,7 @@
                 </ListView.Header>
                 <ListView.ItemsPanel>
                   <ItemsPanelTemplate>
-                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepScrollOffset" />
+                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepScrollOffset" CacheLength="1" />
                   </ItemsPanelTemplate>
                 </ListView.ItemsPanel>
                 <ListView.ItemContainerStyle>
@@ -261,7 +255,7 @@
                               <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="16" FontWeight="Bold" TextWrapping="Wrap" LineHeight="24" />
                               <views:BookingBadge Grid.Column="2" Status="{Binding Booking}" Margin="4,0,0,0" />
                             </Grid>
-                            <ItemsControl ItemsSource="{Binding Legs}">
+                            <ItemsControl ItemsSource="{Binding Legs}" Visibility="{Binding Legs.Count,Converter={StaticResource HasItems}}">
                               <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                   <Grid ColumnSpacing="8" Margin="0,2">
@@ -280,7 +274,7 @@
                                 </DataTemplate>
                               </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <ItemsControl ItemsSource="{Binding Facts}">
+                            <ItemsControl ItemsSource="{Binding Facts}" Visibility="{Binding Facts.Count,Converter={StaticResource HasItems}}">
                               <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                   <Grid ColumnSpacing="4" Margin="0,1">
@@ -294,7 +288,7 @@
                                 </DataTemplate>
                               </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <ItemsControl ItemsSource="{Binding Checks}">
+                            <ItemsControl ItemsSource="{Binding Checks}" Visibility="{Binding Checks.Count,Converter={StaticResource HasItems}}">
                               <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                   <CheckBox IsChecked="{Binding Done,Mode=TwoWay}" MinHeight="28">
@@ -431,7 +425,7 @@
         </Grid>
         <ContentControl Background="{ThemeResource PageSurface}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="12" Margin="8,0,8,8" x:Name="UtilityHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
       </Grid>
-    </Grid>
+    </SplitView>
     <Border x:Name="Toast" Grid.RowSpan="2" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Center" MaxWidth="520" Margin="24,0,24,28" Padding="18,12" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}">
       <TextBlock x:Name="ToastText" TextWrapping="Wrap" />
     </Border>

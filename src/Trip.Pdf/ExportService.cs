@@ -1,4 +1,4 @@
-using System.Text.Json.Nodes;
+﻿using System.Text.Json.Nodes;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using Trip.Core;
@@ -378,6 +378,6 @@ public static class ExportService
             XColor Color(string hex) => XColor.FromArgb(Convert.ToInt32(hex[1..], 16) | unchecked((int)0xFF000000));
             foreach (var box in pg.Boxes) gfx.DrawRoundedRectangle(new XPen(Color(box.Stroke), .6), new XSolidBrush(Color(box.Fill)), box.X, box.Y, box.Width, box.Height, box.Radius, box.Radius);
             foreach (var run in pg.Runs) { var color = XColor.FromArgb(Convert.ToInt32(run.Color[1..], 16) | unchecked((int)0xFF000000)); gfx.DrawString(run.Text, Font(run), new XSolidBrush(color), new XPoint(run.X, run.Y + run.Size)); } }
-        var target = Path.GetFullPath(path); Directory.CreateDirectory(Path.GetDirectoryName(target)!); var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp"; try { pdf.Save(temp); if (File.Exists(target)) File.Replace(temp, target, null); else File.Move(temp, target); } finally { if (File.Exists(temp)) File.Delete(temp); }
+        var target = Path.GetFullPath(path); Directory.CreateDirectory(Path.GetDirectoryName(target)!); var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp"; try { pdf.Save(temp); SafeFile.Commit(temp, target); } finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 }

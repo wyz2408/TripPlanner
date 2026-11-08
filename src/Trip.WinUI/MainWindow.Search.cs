@@ -22,28 +22,27 @@ public sealed partial class MainWindow
         searchSettle.Tick += (_, _) => RunSearch();
         // The title bar swallows pointer input; the search box rectangle must be a passthrough region.
         SearchBox.SizeChanged += (_, _) => UpdateTitleBarRegions();
-        TitleDrag.SizeChanged += (_, _) => PositionSearch(false);
-        TitleBrand.SizeChanged += (_, _) => PositionSearch(false);
-        Root.Loaded += (_, _) => { PositionSearch(false); Root.XamlRoot.Changed += (_, _) => UpdateTitleBarRegions(); };
+        TitleDrag.SizeChanged += (_, _) => PositionSearch();
+        TitleBrand.SizeChanged += (_, _) => PositionSearch();
+        // Follows the sidebar width frame by frame while it animates.
+        PaneContent.SizeChanged += (_, _) => PositionSearch();
+        Root.Loaded += (_, _) => { PositionSearch(); Root.XamlRoot.Changed += (_, _) => UpdateTitleBarRegions(); };
         ViewModel.FocusItemRequested += FocusItem;
         ViewModel.HistoryRequested += () => OpenUtility(new HistoryPage(ViewModel, CloseUtility));
     }
 
     // Centre over the editing area to the right of the sidebar, as the page content is; keep clear
     // of the app name on the left and the caption buttons (title-bar padding) on the right.
-    internal void PositionSearch(bool slide)
+    internal void PositionSearch()
     {
         double total = TitleDrag.ActualWidth; if (total <= 0) return;
-        double pane = PaneTarget;
+        double pane = Shell.OpenPaneLength;
         double padLeft = TitleDrag.Padding.Left, minX = padLeft + TitleBrand.ActualWidth + 16, maxRight = total - TitleDrag.Padding.Right - 8;
         double width = Math.Clamp(maxRight - minX, 160, 400);
         double x = Math.Clamp(pane + (total - pane - width) / 2, minX, Math.Max(minX, maxRight - width));
-        double previous = SearchBox.Margin.Left, margin = Math.Round(x - padLeft);
-        SearchBox.Width = width; SearchBox.Margin = new Thickness(margin, 0, 0, 0);
-        // While the sidebar slides, the box glides on the compositor with the same duration and curve.
-        if (slide) Motion.SlideX(SearchBox, previous - margin, PaneMs);
+        SearchBox.Width = width; SearchBox.Margin = new Thickness(Math.Round(x - padLeft), 0, 0, 0);
         // Registering the region is a call into the window manager; do it once the sidebar has settled.
-        if (!PaneMoving) DispatcherQueue.TryEnqueue(UpdateTitleBarRegions);
+        if (!PaneAnimating) DispatcherQueue.TryEnqueue(UpdateTitleBarRegions);
     }
 
     void UpdateTitleBarRegions()

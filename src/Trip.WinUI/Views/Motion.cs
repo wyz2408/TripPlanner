@@ -62,17 +62,6 @@ public static class Motion
         outgoing.StartAnimation("Opacity", Fade(0, 120)); outgoing.StartAnimation("Scale", Scale(1, .7f, 160));
         incoming.StartAnimation("Opacity", Fade(1, 220)); incoming.StartAnimation("Scale", Scale(.7f, 1, 260));
     }
-    // Slides an element that has just moved horizontally from where it was, on the compositor.
-    public static void SlideX(UIElement element, double fromX, double milliseconds)
-    {
-        if (Math.Abs(fromX) < 1 || !Settings.AnimationsEnabled) return;
-        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
-        var visual = ElementCompositionPreview.GetElementVisual(element); var compositor = visual.Compositor;
-        var animation = compositor.CreateVector3KeyFrameAnimation();
-        animation.InsertKeyFrame(0, new Vector3((float)fromX, 0, 0)); animation.InsertKeyFrame(1, Vector3.Zero, compositor.CreateCubicBezierEasingFunction(new Vector2(.1f, .9f), new Vector2(.2f, 1)));
-        animation.Duration = TimeSpan.FromMilliseconds(milliseconds);
-        visual.StartAnimation("Translation", animation);
-    }
     // CSS-style cubic-bezier easing evaluated on the CPU (Newton steps on x, then y), matching the compositor curve.
     public static double Ease(double t, double x1, double y1, double x2, double y2)
     {

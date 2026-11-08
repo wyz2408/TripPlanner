@@ -50,7 +50,7 @@ public static class TripPackage
                 var manifest = new PackageManifest(Format, Version, "旅行规划 Windows", DateTime.UtcNow, pid, project.S("name"), attachments, written);
                 await Text(zip, "manifest.json", JsonSerializer.Serialize(manifest, LocalData.Options));
             }
-            File.Move(temp, path, true);
+            await SafeFile.CommitAsync(temp, path);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

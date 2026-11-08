@@ -82,7 +82,7 @@ public sealed partial class MainWindow
             dragGhost = new Image { Width = dragCard!.ActualWidth, Height = dragCard.ActualHeight };
             DragLayer.Children.Add(dragGhost); finishingDrag = true;
             await CommitModuleDrop();
-            if (ViewModel.Items[1].Id != original[0]) throw new InvalidOperationException("放置未提交排序");
+            if (ViewModel.Items[1].Id != original[0]) throw new InvalidOperationException($"放置未提交排序：target={dragTarget} from={dragFrom} before=[{string.Join(",", original.Select(x => x[..4]))}] after=[{string.Join(",", ViewModel.Items.Select(x => x.Id[..4]))}] notice={ViewModel.Notice}");
             ClearDrag(); finishingDrag = false;
             await ViewModel.Execute("undo"); await ViewModel.Flush();
             if (!original.SequenceEqual(ViewModel.Items.Select(x=>x.Id))) throw new InvalidOperationException("拖动无法撤销");
@@ -93,8 +93,9 @@ public sealed partial class MainWindow
 
     void InitializeDragging()
     {
-        // Reordering a focused grip must not scroll its newly positioned container into view.
-        Modules.BringIntoViewRequested += (_, e) => { if (IsDragging) e.Handled = true; };
+        // Reordering a focused grip must not scroll its newly positioned container into view; nor may each
+        // sidebar step re-scroll a focused card into view (that cost about 90 ms on the first step).
+        Modules.BringIntoViewRequested += (_, e) => { if (IsDragging || PaneAnimating) e.Handled = true; };
         Modules.ContainerContentChanging += (_, e) =>
         {
             if (!IsDragging || e.InRecycleQueue || e.Item is not ItemRow row) return;

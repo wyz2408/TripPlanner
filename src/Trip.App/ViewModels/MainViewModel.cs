@@ -291,7 +291,8 @@ public sealed class MainViewModel : ObservableObject
     }
     public void Reorder(string id, string? before)
     {
-        SafeMutation(p => { var items = p.A("days").Objects().First(d => d.S("id") == activeDay).A("items"); var b = items.Objects().First(x => x.S("id") == id); if (before == id) return; items.Remove(b); var target = items.Objects().FirstOrDefault(x => x.S("id") == before); items.Insert(target == null ? items.Count : items.IndexOf(target), b); });
+        // The module's own day, not the selected one: a drop must not depend on selection state being current.
+        SafeMutation(p => { var (day, b) = FindEntry(p, id); var items = day.A("items"); if (before == id) return; items.Remove(b); var target = items.Objects().FirstOrDefault(x => x.S("id") == before); items.Insert(target == null ? items.Count : items.IndexOf(target), b); });
     }
     public async Task Execute(string? raw)
     {
