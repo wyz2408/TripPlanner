@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -35,10 +35,18 @@ public sealed class MainViewModel : ObservableObject
     public bool BudgetEnabled => Project?.Features().B("budget") ?? false;
     public bool CanUndo => session?.CanUndo ?? false; public bool CanRedo => session?.CanRedo ?? false;
     public string View { get => view; set { SetProperty(ref view, value); } }
-    public string Status { get => status; set { if (SetProperty(ref status, value)) OnPropertyChanged(nameof(SaveStatusText)); } }
-    // Keep the normal indicator stable during short autosaves; expose the exact
-    // state in its tooltip and keep failures visible until a successful retry.
-    public string SaveStatusText => status.StartsWith("保存失败") ? status : "自动保存已开启";
+    string saveStatusText = "已保存";
+    public string SaveStatusText { get => saveStatusText; private set => SetProperty(ref saveStatusText, value); }
+    public string Status
+    {
+        get => status;
+        set
+        {
+            SetProperty(ref status, value);
+            if (value == "已保存") SaveStatusText = value;
+            else if (value.StartsWith("保存失败")) SaveStatusText = "保存失败 · 请重试保存";
+        }
+    }
     public string Notice { get => notice; set { if (!SetProperty(ref notice, value)) OnPropertyChanged(); } }
     public bool SidebarVisible { get => sidebar; set => SetProperty(ref sidebar, value); }
     // ListView pushes null when the selected row disappears; keep "" as the only "no selection" value.
@@ -201,7 +209,31 @@ public sealed class MainViewModel : ObservableObject
     async Task DebounceSave(CancellationToken token) { try { await Task.Delay(300, token); await Flush(); } catch (OperationCanceledException) { } catch (Exception e) { Notice = e.Message; } }
     public async Task Flush()
     {
-        debounce?.Cancel(); await saveGate.WaitAsync(); try { while (pending.Count > 0) { var pair = pending.First(); Status = "正在保存…"; try { await store.Save(pair.Value); if (pending.TryGetValue(pair.Key, out var current) && ReferenceEquals(current, pair.Value)) pending.Remove(pair.Key); } catch { Status = "保存失败 · 修改尚未保存"; throw; } } Status = "已保存"; } finally { saveGate.Release(); }
+        debounce?.Cancel();
+        await saveGate.WaitAsync();
+        try
+        {
+            using var timer = new CancellationTokenSource();
+            var slow = pending.Count > 0 ? Task.Delay(1000, timer.Token) : Task.CompletedTask;
+            try
+            {
+                while (pending.Count > 0)
+                {
+                    var pair = pending.First();
+                    Status = "正在保存…";
+                    var write = store.Save(pair.Value);
+                    if (await Task.WhenAny(write, slow) == slow && !write.IsCompleted && !SaveStatusText.StartsWith("保存失败"))
+                        SaveStatusText = Status;
+                    await write;
+                    if (pending.TryGetValue(pair.Key, out var current) && ReferenceEquals(current, pair.Value))
+                        pending.Remove(pair.Key);
+                }
+                Status = "已保存";
+            }
+            catch { Status = "保存失败 · 修改尚未保存"; throw; }
+            finally { timer.Cancel(); }
+        }
+        finally { saveGate.Release(); }
     }
     async Task PersistUi() { try { await store.PersistWorkspace(); } catch (Exception e) { Notice = e.Message; } }
     async Task SaveAs(string? id = null)

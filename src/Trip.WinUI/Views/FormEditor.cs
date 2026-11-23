@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
@@ -103,12 +103,18 @@ public sealed class FormEditor : Grid, IDisposable
                 {
                     group = new StackPanel { Spacing = section.CompactRow ? 4 : 12 };
                     groups.Add(groupKey, group);
-                    if (section.Title != "") group.Children.Add(new Border
+                    if (section.Title != "")
                     {
-                        BorderBrush = Palette.Get("SectionRuleBrush", ElementTheme.Light),
-                        BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 0, 0, 7),
-                        Child = Heading(section.Title)
-                    });
+                        var rule = new Border
+                        {
+                            BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 0, 0, 7),
+                            Child = Heading(section.Title)
+                        };
+                        void PaintRule() => rule.BorderBrush = Palette.Get("SectionRuleBrush", rule);
+                        rule.Loaded += (_, _) => PaintRule();
+                        rule.ActualThemeChanged += (_, _) => PaintRule();
+                        group.Children.Add(rule);
+                    }
                 }
                 var desired = new List<UIElement>();
                 if (section.Title != "") desired.Add(group.Children[0]);
@@ -182,8 +188,8 @@ public sealed class FormEditor : Grid, IDisposable
                         inlineRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
                         SetColumn((FrameworkElement)action, inlineFields.Count);
                         ((FrameworkElement)action).Height = 40;
-                        ((FrameworkElement)action).VerticalAlignment = VerticalAlignment.Bottom;
-                        ((FrameworkElement)action).Margin = new Thickness(0, 0, 0, 0);
+                        ((FrameworkElement)action).VerticalAlignment = VerticalAlignment.Top;
+                        ((FrameworkElement)action).Margin = new Thickness(0, section.CompactRow ? 0 : 26, 0, 0);
                         inlineFields.Add(action);
                     }
                     Sync(inlineRow, inlineFields);
@@ -223,7 +229,7 @@ public sealed class FormEditor : Grid, IDisposable
 
     static TextBlock Heading(string text)
     {
-        var heading = new TextBlock { Text = text, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.Bold };
+        var heading = new TextBlock { Text = text, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
         void Paint() => heading.Foreground = Palette.Get("SectionHeadingBrush", heading);
         heading.Loaded += (_,_) => Paint(); heading.ActualThemeChanged += (_,_) => Paint(); return heading;
     }
@@ -231,7 +237,14 @@ public sealed class FormEditor : Grid, IDisposable
     FieldEditor Editor(Field field, Field? remembered = null, bool compact = false)
     {
         var container = new StackPanel { Spacing = 6 };
-        if (!compact) container.Children.Add(new TextBlock { Text = field.Label, FontSize = 13, Opacity = .78, MinHeight = 20 });
+        if (!compact)
+        {
+            var label = new TextBlock { Text = field.Label, FontSize = 13, MinHeight = 20, TextWrapping = TextWrapping.Wrap };
+            void PaintLabel() => label.Foreground = Palette.Get("TextFillColorSecondaryBrush", label);
+            label.Loaded += (_, _) => PaintLabel();
+            label.ActualThemeChanged += (_, _) => PaintLabel();
+            container.Children.Add(label);
+        }
         FrameworkElement control;
         if (field.Kind == "Check")
         {
@@ -283,6 +296,7 @@ public sealed class FormEditor : Grid, IDisposable
             if (input is TextBox) input.Padding = new Thickness(11, 9, 11, 9);
             if (field.Kind != "Multiline" && input is not ToggleSwitch) input.Height = 40;
         }
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, field.Label);
         control.IsHitTestVisible = !field.ReadOnly;
         if (control is Control c) c.IsEnabled = !field.ReadOnly;
         if (remembered != null)

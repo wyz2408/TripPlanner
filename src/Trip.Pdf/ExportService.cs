@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using Trip.Core;
@@ -11,7 +11,7 @@ public sealed class PrintPage { public List<PrintRun> Runs { get; } = []; public
 public sealed record PrintLayout(double Width, double Height, List<PrintPage> Pages);
 public static class ExportService
 {
-    sealed record CardLine(string Text, string Label = "", double Indent = 40, bool Bold = false, string Color = "#34485E", double Before = 0);
+    sealed record CardLine(string Text, string Label = "", double Indent = 40, bool Bold = false, string Color = "#34485E", double Before = 0, int Leg = 0);
     static ExportService() { PdfSharp.Fonts.GlobalFontSettings.FontResolver = new WindowsFontResolver(); }
     public static string FontFamily => WindowsFontResolver.DisplayFamily;
     public static readonly Dictionary<string, string> Modes = new() { ["itinerary"] = "详细行程", ["overview"] = "行程总览", ["budget"] = "预算摘要", ["bookings"] = "预订摘要" };
@@ -129,17 +129,19 @@ public static class ExportService
         List<CardLine> CardContent(JsonObject item, double cardWidth)
         {
             var lines = new List<CardLine>();
+            int legNumber = 0;
             void Field(string label, string value, bool bold = false, double before = 3, string color = "#34485E")
             {
                 if (string.IsNullOrWhiteSpace(value)) return;
                 var wrapped = Wrap(value, 9, bold, cardWidth - 64);
-                for (int i = 0; i < wrapped.Count; i++) lines.Add(new(wrapped[i], i == 0 ? label : "", 40, bold, color, i == 0 ? before : 0));
+                for (int i = 0; i < wrapped.Count; i++) lines.Add(new(wrapped[i], i == 0 ? label : "", 40, bold, color, i == 0 ? before : 0, legNumber));
             }
             if (Wrap(Planner.Schedule(item), 8.5, false, 42).Count > 3) Field("安排", Planner.Schedule(item));
             if (item.S("type") == "transport")
             {
                 foreach (var (leg, index) in item.A("legs").Objects().Select((l, i) => (l, i)))
                 {
+                    legNumber = index + 1;
                     bool multiple = item.A("legs").Count > 1;
                     if (multiple) Field($"第{index + 1}程", leg.S("from") + " → " + leg.S("to"), true, index == 0 ? 0 : 8);
                     Field(multiple ? "" : "第1程", string.Join(" · ", new[] { leg.S("mode"), leg.S("service"), leg.S("seat") }.Where(s => s != "")), before: multiple ? 1 : 0, color: "#63758A");
@@ -167,6 +169,7 @@ public static class ExportService
             }
             else if (item.S("type") == "stay") Field("行动", item.S("action"), before: 0);
             else Field("地点", item.S("location"), before: 0);
+            legNumber = 0;
             if (options.Costs && item["cost"] is JsonObject cost) Field("金额", Planner.CostText(cost), color: "#315D83");
             Field("预约", item.S("reservation"));
             if (options.Notes) Field("备注", item.S("notes"));
@@ -196,7 +199,16 @@ public static class ExportService
                 double top = y, used = header + (content.Count > offset ? 14 : 4);
                 int take = 0;
                 while (offset + take < content.Count && top + used + 13 + content[offset + take].Before <= height - 49)
-                { used += 13 + content[offset + take].Before; take++; }
+                {
+                    var line = content[offset + take];
+                    if (take > 0 && line.Leg > 0 && line.Leg != content[offset + take - 1].Leg)
+                    {
+                        double legHeight = content.Skip(offset + take).TakeWhile(r => r.Leg == line.Leg).Sum(r => 13 + r.Before);
+                        if (top + used + legHeight > height - 49) break;
+                    }
+                    used += 13 + line.Before;
+                    take++;
+                }
                 page.Boxes.Add(new(cardX, top, cardWidth, used, "#FFFFFF", "#DEE5EE", 5));
                 page.Boxes.Add(new(cardX + .6, top + .6, cardWidth - 1.2, header, tint, tint, 4));
                 page.Boxes.Add(new(cardX + .6, top + 8, 2, header - 16, accent, accent, 1));
@@ -230,8 +242,11 @@ public static class ExportService
                 for (int i = 0; i < take; i++)
                 {
                     var row = content[offset + i]; y += row.Before;
-                    if (row.Label != "") page.Runs.Add(new(row.Label, cardX + 13, y, 8, false, "#718297"));
-                    page.Runs.Add(new(row.Text, cardX + 13 + row.Indent, y, 9, row.Bold, row.Color)); y += 13;
+                    if (row.Label != "") page.Runs.Add(new(row.Label, cardX + 13, y, 8, false, "#546B80"));
+                    double textX = row.Label == "金额"
+                        ? cardX + cardWidth - 13 - gfx.MeasureString(row.Text, Font(9, row.Bold)).Width
+                        : cardX + 13 + row.Indent;
+                    page.Runs.Add(new(row.Text, textX, y, 9, row.Bold, row.Color)); y += 13;
                 }
                 offset += take; y = top + used + 8; first = false;
                 if (offset < content.Count) NewPage();
@@ -324,7 +339,7 @@ public static class ExportService
             {
                 page.Boxes.Add(new(x, panelTop, panelWidth, panelHeight, "#FFFFFF", "#DEE5EE", 7));
                 page.Runs.Add(new(title, x + 14, panelTop + 13, 12, true, "#243A51"));
-                page.Runs.Add(new("合计（人民币）", x + panelWidth - 80, panelTop + 15, 8, false, "#718297"));
+                page.Runs.Add(new("合计（人民币）", x + panelWidth - 80, panelTop + 15, 8, false, "#546B80"));
                 page.Boxes.Add(new(x + 14, panelTop + 37, panelWidth - 28, .4, "#E3E9F0", "#E3E9F0", 0));
                 int i = 0;
                 foreach (var entry in entries)

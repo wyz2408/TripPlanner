@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+<key>CFBundleDisplayName</key><string>旅行规划</string>
+<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+<key>NSCameraUsageDescription</key><string>扫描车票、预订确认单及旅行票据，保存在当前行程中。</string>
+<key>UILaunchScreen</key><dict/>
+<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+<key>LSSupportsOpeningDocumentsInPlace</key><true/>
+<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>旅行行程</string><key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>Owner</string><key>LSItemContentTypes</key><array><string>app.tripplanner.trip</string><string>app.tripplanner.trippack</string></array>
+</dict></array>
+<key>UTImportedTypeDeclarations</key><array>
+<dict><key>UTTypeIdentifier</key><string>app.tripplanner.trip</string><key>UTTypeConformsTo</key><array><string>public.json</string></array><key>UTTypeDescription</key><string>旅行项目</string><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>trip</string></array></dict></dict>
+<dict><key>UTTypeIdentifier</key><string>app.tripplanner.trippack</string><key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array><key>UTTypeDescription</key><string>旅行整合包</string><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>trippack</string></array></dict></dict>
+</array></dict></plist>

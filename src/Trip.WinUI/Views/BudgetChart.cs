@@ -167,7 +167,13 @@ public sealed class BudgetChart : Canvas
                 double plot = PlotHeight(h), step = Math.Max(1, w - 65) / rows.Count, width = Math.Max(.5, Math.Min(34, step * .65)), height = Math.Max(1, share * plot);
                 hit.Width = Math.Max(1, step); hit.Height = plot; SetLeft(hit, 59 + step * index); SetTop(hit, 8);
                 bar.Width = width; bar.Height = height; bar.RadiusX = Math.Min(3, width / 3); SetLeft(bar, 59 + step * index + (step - width) / 2); SetTop(bar, 8 + plot - height);
-                if (date != null) { SetLeft(date, 54 + step * index); SetTop(date, plot + 18); }
+                if (date != null)
+                {
+                    date.Width = 40;
+                    date.TextAlignment = TextAlignment.Center;
+                    SetLeft(date, Math.Clamp(59 + step * (index + .5) - 20, 0, Math.Max(0, w - 40)));
+                    SetTop(date, plot + 18);
+                }
             });
         }
     }

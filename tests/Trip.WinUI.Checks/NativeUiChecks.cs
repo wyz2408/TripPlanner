@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -63,11 +63,19 @@ public static class NativeUiChecks
         {
             var root = App.Main.RootElement; var vm = App.Main.ViewModel;
             await Task.Delay(200);
+            int notesRevision = App.Main.DayNotesRevision;
+            await App.Main.VerifyStableDragPreview();
+            if (App.Main.DayNotesRevision != notesRevision)
+                throw new Exception("拖放或撤销触发了未变化的日备注布局");
+            results.Add("PASS 拖动预览、实际排序及撤销均未刷新日备注分隔线");
             string saved = vm.SaveStatusText;
+            if (saved != "已保存") throw new Exception("打开已保存的项目应显示已保存");
             foreach (string state in new[] { "未保存 · 正在准备保存", "正在保存…", "已保存" })
             { vm.Status = state; if (vm.SaveStatusText != saved) throw new Exception("保存指示闪变"); }
             vm.Status = "保存失败 · 修改尚未保存";
             if (!vm.SaveStatusText.Contains("保存失败")) throw new Exception("保存错误被隐藏");
+            vm.Status = "正在保存…";
+            if (!vm.SaveStatusText.Contains("保存失败")) throw new Exception("重试完成前应保留失败提示");
             await vm.Flush();
             if (vm.Status != "已保存" || vm.SaveStatusText != saved) throw new Exception("保存成功未恢复状态");
             results.Add("PASS 保存指示稳定，失败仍可见，成功后恢复");
@@ -97,6 +105,12 @@ public static class NativeUiChecks
             var rowHits = All<Grid>(root).Where(e => !string.IsNullOrWhiteSpace(InstantTip.GetText(e))).ToArray();
             if (rowHits.Length < vm.DailyCosts.Count || rowHits.Any(e => e.Background == null)) throw new Exception("预算明细缺少整行命中背景");
             results.Add("PASS 分类图例32像素行区域及预算整行悬浮");
+            await Task.Delay(450);
+            await Capture(root, output, "release-budget");
+            vm.View = "itinerary"; await Task.Delay(300);
+            await Capture(root, output, "release-itinerary");
+            vm.View = "budget"; await Task.Delay(100);
+            if (Motion.Enabled && !chart.EntrancePlaying) throw new Exception("再次打开预算时未播放入场动画");
             vm.View = "itinerary";
         }
         catch (Exception error) { results.Add("FAIL " + error); }

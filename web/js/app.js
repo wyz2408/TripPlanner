@@ -196,7 +196,7 @@ const darkMQ = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
   const t = S.pref.get('theme', 'System'), dark = t === 'Dark' || (t === 'System' && darkMQ.matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  $('meta[name="theme-color"]').content = dark ? '#0f1215' : '#eceff4';
+  $('meta[name="theme-color"]').content = dark ? '#1b2430' : '#f2f6fb';
 }
 const THEMES = [['System', '跟随系统', 'system'], ['Light', '浅色', 'sun'], ['Dark', '深色', 'moon']];
 function setTheme(t) {

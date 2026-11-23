@@ -12,7 +12,7 @@
           <SolidColorBrush x:Key="ModuleActionsSurface" Color="#FFFFFF" />
           <SolidColorBrush x:Key="ModuleTypeBrush" Color="#2D65A6" />
           <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#243A51" />
-          <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#6E8299" />
+          <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#576D85" />
           <SolidColorBrush x:Key="AccentTintSubtleBrush" Color="#123A78BE" />
           <SolidColorBrush x:Key="AccentTintBrush" Color="#1F3A78BE" />
           <SolidColorBrush x:Key="AccentTintStrongBrush" Color="#2C3A78BE" />
@@ -88,8 +88,8 @@
       <!-- Fluent type ramp sizes. Microsoft YaHei UI has no SemiBold face, so Chinese headings use Bold
            (SemiBold falls back to Regular); Latin-only numbers keep Segoe UI Variable SemiBold. -->
       <Style x:Key="PageHeadingStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="28" /><Setter Property="FontWeight" Value="Bold" /><Setter Property="LineHeight" Value="36" /></Style>
-      <Style x:Key="SectionHeadingStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="20" /><Setter Property="FontWeight" Value="Bold" /><Setter Property="LineHeight" Value="28" /></Style>
-      <Style x:Key="CardHeadingStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="16" /><Setter Property="FontWeight" Value="Bold" /><Setter Property="LineHeight" Value="22" /></Style>
+      <Style x:Key="SectionHeadingStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="20" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="LineHeight" Value="28" /></Style>
+      <Style x:Key="CardHeadingStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="16" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="LineHeight" Value="22" /></Style>
       <Style x:Key="CaptionStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="12" /><Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" /></Style>
       <Style x:Key="MetricValueStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="28" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
       <!-- Cards nested inside the 12 px page surface use a smaller 8 px radius and the Fluent card stroke. -->

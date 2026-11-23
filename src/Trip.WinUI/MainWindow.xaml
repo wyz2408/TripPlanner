@@ -1,4 +1,4 @@
-﻿<Window x:Class="Trip.WinUI.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:views="using:Trip.WinUI.Views" xmlns:local="using:Trip.WinUI">
+<Window x:Class="Trip.WinUI.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:views="using:Trip.WinUI.Views" xmlns:local="using:Trip.WinUI">
   <Grid x:Name="Root" Background="Transparent">
     <Grid.Resources>
       <local:BoolVisibility x:Key="Visible" />
@@ -106,7 +106,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="{Binding Title}" Style="{StaticResource SectionHeadingStyle}" TextTrimming="CharacterEllipsis" />
-              <TextBlock Text="{Binding SaveStatusText}" ToolTipService.ToolTip="{Binding Status}" Style="{StaticResource CaptionStyle}" Margin="0,2,0,0" />
+              <TextBlock Text="{Binding SaveStatusText}" Visibility="{Binding HasProject,Converter={StaticResource Visible}}" ToolTipService.ToolTip="{Binding Status}" Style="{StaticResource CaptionStyle}" Margin="0,2,0,0" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" Visibility="{Binding HasProject,Converter={StaticResource Visible}}">
               <Button Content="项目设置" Tag="settings" Click="OnAction" Height="36" />
@@ -180,7 +180,7 @@
                               <Button Style="{StaticResource DaySelectorStyle}" Click="OnSelectDay" Padding="12,8" MinWidth="110" Margin="0,0,0,2" HorizontalContentAlignment="Left" Background="{Binding Active,Converter={StaticResource ProjectBrush}}">
                                 <StackPanel Spacing="5">
                                   <TextBlock Text="{Binding Label}" Style="{StaticResource CaptionStyle}" />
-                                  <TextBlock Text="{Binding City}" FontSize="14" FontWeight="SemiBold" MaxWidth="200" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Text="{Binding City}" ToolTipService.ToolTip="{Binding City}" FontSize="14" FontWeight="SemiBold" MaxWidth="200" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                               </Button>
                             </DataTemplate>
@@ -197,7 +197,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="7">
                           <TextBlock Text="{Binding DayCaption}" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                          <TextBlock Text="{Binding DayTitle}" Style="{StaticResource PageHeadingStyle}" />
+                          <TextBlock Text="{Binding DayTitle}" TextWrapping="Wrap" Style="{StaticResource PageHeadingStyle}" />
                           <Border x:Name="DayNotesHost" Visibility="Collapsed"><TextBlock x:Name="DayNotesText" FontSize="14" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></Border>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top" Visibility="{Binding HasDay,Converter={StaticResource Visible}}">
@@ -251,9 +251,9 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                               </Grid.ColumnDefinitions>
-                              <Border BorderThickness="0,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Padding="0,0,9,0" VerticalAlignment="Center"><TextBlock Text="{Binding Type}" FontSize="13" Foreground="{ThemeResource ModuleTypeBrush}" /></Border>
-                              <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="16" FontWeight="Bold" TextWrapping="Wrap" LineHeight="24" />
-                              <views:BookingBadge Grid.Column="2" Status="{Binding Booking}" Margin="4,0,0,0" />
+                              <Border BorderThickness="0,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Padding="0,0,9,0" VerticalAlignment="Center"><TextBlock Text="{Binding Type}" FontWeight="SemiBold" FontSize="13" Foreground="{ThemeResource ModuleTypeBrush}" /></Border>
+                              <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="24" />
+                              <views:BookingBadge Grid.Column="2" VerticalAlignment="Top" Status="{Binding Booking}" Margin="4,0,0,0" />
                             </Grid>
                             <ItemsControl ItemsSource="{Binding Legs}" Visibility="{Binding Legs.Count,Converter={StaticResource HasItems}}">
                               <ItemsControl.ItemTemplate>
@@ -380,7 +380,7 @@
                 <ItemsRepeater ItemsSource="{Binding BudgetDetails}"><ItemsRepeater.ItemTemplate><DataTemplate>
                   <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,18,0,0" Margin="0,0,0,14">
                     <StackPanel Spacing="16">
-                      <Grid Background="Transparent" MinHeight="36" views:InstantTip.FollowPointer="True" views:InstantTip.Text="{Binding Original}"><TextBlock Text="{Binding Label}" Style="{StaticResource CardHeadingStyle}" VerticalAlignment="Center"/><TextBlock Text="{Binding Renminbi}" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/></Grid>
+                      <Grid Background="Transparent" MinHeight="36" views:InstantTip.FollowPointer="True" views:InstantTip.Text="{Binding Original}" ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Label}" TextWrapping="Wrap" Style="{StaticResource CardHeadingStyle}" VerticalAlignment="Center"/><TextBlock Grid.Column="1" Text="{Binding Renminbi}" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/></Grid>
                       <Grid><TextBlock Text="费用明细" Style="{StaticResource CaptionStyle}"/><TextBlock Text="合计（人民币）" HorizontalAlignment="Right" Style="{StaticResource CaptionStyle}"/></Grid>
                       <ItemsRepeater ItemsSource="{Binding Items}"><ItemsRepeater.ItemTemplate><DataTemplate>
                         <Grid Padding="0,10" ColumnSpacing="16" Background="Transparent" views:InstantTip.FollowPointer="True" views:InstantTip.Text="{Binding Original}"><Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

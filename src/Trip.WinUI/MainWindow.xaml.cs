@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -187,17 +187,26 @@ public sealed partial class MainWindow : Window
         UtilityHost.Content = null; UtilityHost.Visibility = Visibility.Collapsed; EditorHost.Visibility = Visibility.Visible; RefreshThemeSurfacesIfChanged(); Motion.Fade(EditorHost);
     }
     int notesRevision;
-    string notesDay = "";
+#if DEBUG
+    internal int DayNotesRevision => notesRevision;
+#endif
+    string? notesDay, requestedNotes;
     async void UpdateDayNotes()
     {
-        int revision = ++notesRevision;
         string day = ViewModel.Day?.S("id") ?? "";
-        bool changedDay = notesDay != day; notesDay = day;
-        bool visible = !string.IsNullOrWhiteSpace(ViewModel.DayNotes);
+        string text = ViewModel.DayNotes;
+        bool changedDay = notesDay != day;
+        // RefreshContent also notifies DayNotes after a reorder. Compare the requested
+        // text (not the rendered text) so duplicate notifications do not interrupt a fade.
+        if (!changedDay && requestedNotes == text) return;
+        notesDay = day;
+        requestedNotes = text;
+        int revision = ++notesRevision;
+        bool visible = !string.IsNullOrWhiteSpace(text);
         if (changedDay || !DayNotesHost.IsLoaded || !Motion.Enabled)
         {
             Motion.Reset(DayNotesText);
-            DayNotesText.Text = ViewModel.DayNotes;
+            DayNotesText.Text = text;
             DayNotesHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             return;
         }
@@ -208,7 +217,7 @@ public sealed partial class MainWindow : Window
         }
         var positions = CaptureModulePositions();
         double dividerY = DayDivider.TransformToVisual(Root).TransformPoint(new Windows.Foundation.Point()).Y;
-        DayNotesText.Text = ViewModel.DayNotes;
+        DayNotesText.Text = text;
         DayNotesHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         // One layout pass; native reposition animations move the divider and cards.
         // Animating Height every frame relaid out the entire itinerary while scrolling.
