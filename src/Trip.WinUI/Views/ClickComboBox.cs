@@ -26,6 +26,19 @@ public sealed class ClickComboBox : ComboBox
         if (GetTemplateChild("Popup") is Popup { IsOpen: false } popup) popup.ShouldConstrainToRootBounds = true;
     }
     protected override void OnPointerWheelChanged(PointerRoutedEventArgs e) { }
+    protected override void PrepareContainerForItemOverride(DependencyObject element, object item)
+    {
+        base.PrepareContainerForItemOverride(element, item);
+        if (element is ComboBoxItem option && item is Trip.App.ViewModels.Choice choice)
+        {
+            if (choice.GroupStart)
+            {
+                option.BorderThickness = new Thickness(0, 1, 0, 0);
+                option.BorderBrush = Palette.Get("HairlineBrush", this);
+            }
+            else { option.ClearValue(Control.BorderThicknessProperty); option.ClearValue(Control.BorderBrushProperty); }
+        }
+    }
     protected override DependencyObject GetContainerForItemOverride() => new ArrowComboBoxItem();
 }
 

@@ -19,7 +19,7 @@
       </StackPanel>
       <!-- Windows 11 apps put search in the title bar; code centres it over the editing area (not the window)
            and makes its rectangle a pointer passthrough region. -->
-      <AutoSuggestBox x:Name="SearchBox" Width="400" HorizontalAlignment="Left" VerticalAlignment="Center" QueryIcon="Find" UpdateTextOnSelect="False" PlaceholderText="搜索行程、地点、确认号（Ctrl+F）" AutomationProperties.Name="搜索全部项目" TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" KeyDown="OnSearchKeyDown">
+      <AutoSuggestBox x:Name="SearchBox" Width="400" HorizontalAlignment="Left" VerticalAlignment="Center" QueryIcon="Find" UpdateTextOnSelect="False" PlaceholderText="搜索行程、地点、备注（Ctrl+F）" AutomationProperties.Name="搜索全部项目" TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" KeyDown="OnSearchKeyDown">
         <AutoSuggestBox.ItemTemplate>
           <DataTemplate>
             <StackPanel Padding="0,6" Spacing="2">
@@ -109,17 +109,17 @@
               <TextBlock Text="{Binding SaveStatusText}" Visibility="{Binding HasProject,Converter={StaticResource Visible}}" ToolTipService.ToolTip="{Binding Status}" Style="{StaticResource CaptionStyle}" Margin="0,2,0,0" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" Visibility="{Binding HasProject,Converter={StaticResource Visible}}">
-              <Button Content="项目设置" Tag="settings" Click="OnAction" Height="36" />
-              <Button Content="保存项目" Tag="save" Click="OnAction" Height="36" />
+              <Button x:Name="TutorialAddItem" Style="{StaticResource AccentButtonStyle}" Content="添加模块" Tag="item-new" Click="OnAction" Height="36" />
+              <Button x:Name="ProjectSettingsButton" Content="项目设置" Tag="settings" Click="OnAction" Height="36" />
               <Button Content="另存为" Tag="save-as" Click="OnAction" Height="36" />
               <DropDownButton x:Name="MoreActions" Content="更多" Height="36" AutomationProperties.Name="更多操作">
                 <DropDownButton.Flyout>
                   <MenuFlyout Placement="BottomEdgeAlignedRight" ShouldConstrainToRootBounds="True">
-                    <MenuFlyoutItem Text="版本历史" Tag="history" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE81C;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                    <MenuFlyoutItem Text="导出日历 (.ics)" Tag="ics" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                      <MenuFlyoutItem Text="导出 .trippack 旅行整合包" Tag="export-package" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7B8;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                      <MenuFlyoutItem Text="导出 .trip 旅行项目" Tag="export-trip" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                      <MenuFlyoutItem Text="导出日历 (.ics)" Tag="ics" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutItem Text="导出 .trip 文件（网页版可打开）" Tag="export-trip" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
-                    <MenuFlyoutItem Text="导出整合包（含附件与历史，仅 Windows 版）" Tag="export-package" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7B8;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                    <MenuFlyoutItem Text="版本历史" Tag="history" Click="OnAction"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE81C;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                   </MenuFlyout>
                 </DropDownButton.Flyout>
               </DropDownButton>
@@ -201,8 +201,7 @@
                           <Border x:Name="DayNotesHost" Visibility="Collapsed"><TextBlock x:Name="DayNotesText" FontSize="14" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></Border>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top" Visibility="{Binding HasDay,Converter={StaticResource Visible}}">
-                          <Button Content="编辑当天" Tag="day-edit" Click="OnAction" />
-                          <Button x:Name="TutorialAddItem" Content="添加模块" Tag="item-new" Click="OnAction" />
+                          <Button Content="编辑行程日信息" Tag="day-edit" Click="OnAction" />
                           <Button Content="删除行程日" Tag="day-delete" Click="OnAction" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
                           
                         </StackPanel>
@@ -258,6 +257,7 @@
                             <ItemsControl ItemsSource="{Binding Legs}" Visibility="{Binding Legs.Count,Converter={StaticResource HasItems}}">
                               <ItemsControl.ItemTemplate>
                                 <DataTemplate>
+                                  <StackPanel><Border Height="1" Margin="8,5" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Visibility="{Binding HasSeparator,Converter={StaticResource Visible}}"/>
                                   <Grid ColumnSpacing="8" Margin="0,2">
                                     <Grid.ColumnDefinitions>
                                       <ColumnDefinition Width="48" />
@@ -270,7 +270,7 @@
                                       <TextBlock Text="{Binding Time}" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                       <TextBlock Text="{Binding Amount}" FontSize="13" TextWrapping="Wrap" Visibility="{Binding HasAmount,Converter={StaticResource Visible}}" Margin="0,3,0,1" />
                                     </StackPanel>
-                                  </Grid>
+                                  </Grid></StackPanel>
                                 </DataTemplate>
                               </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -305,7 +305,7 @@
                               <views:TextActionButton Style="{StaticResource TextActionStyle}" Content="下移" IsEnabled="{Binding CanDown}" Tag="down" Click="OnItemAction" Padding="7,3" Height="30" MinHeight="30" VerticalAlignment="Center" FontSize="12" Background="Transparent" BorderThickness="0" />
                               <views:TextActionButton Style="{StaticResource TextActionStyle}" Content="更多" Click="OnItemMenu" Padding="9,3" Height="30" MinHeight="30" VerticalAlignment="Center" FontSize="12" Background="Transparent" BorderThickness="0" />
                               <!-- Hit area spans the full action-bar height and reaches the card's right edge. -->
-                              <views:DragGrip Style="{StaticResource DragGripStyle}" Padding="16,0" MinWidth="88" Height="40" Margin="0,-5,-9,-5" CornerRadius="0,0,7,0" VerticalAlignment="Center" PointerPressed="OnGripPressed">
+                              <views:DragGrip Loaded="OnGuideGripLoaded" Style="{StaticResource DragGripStyle}" Padding="16,0" MinWidth="88" Height="40" Margin="0,-5,-9,-5" CornerRadius="0,0,7,0" VerticalAlignment="Center" PointerPressed="OnGripPressed">
                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                   <FontIcon Glyph="" FontSize="11" VerticalAlignment="Center" />
                                   <TextBlock Text="拖动" FontSize="12" VerticalAlignment="Center" />
@@ -333,7 +333,7 @@
               <StackPanel Spacing="18" Padding="0,0,12,0">
                 <Grid>
                   <TextBlock Text="预算" Style="{StaticResource PageHeadingStyle}" />
-                  <Button Content="预算及汇率设置" Tag="settings" Click="OnAction" HorizontalAlignment="Right" />
+                  <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right"><Button Content="预算及汇率设置" Tag="budget-settings" Click="OnAction"/><Button Content="导出 Excel" Tag="budget-excel" Click="OnAction"/></StackPanel>
                 </Grid>
                 <Border Style="{StaticResource PanelCardStyle}"><Grid ColumnSpacing="0" Padding="0,20">
                   <Grid.ColumnDefinitions>
@@ -358,7 +358,6 @@
                     </StackPanel>
                   </Border>
                 </Grid></Border>
-                <TextBlock Text="{Binding CurrencyTotals}" TextWrapping="Wrap" />
                 <TextBlock Text="将鼠标移至图表或金额，查看原币明细。" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                 <TextBlock Text="{Binding RateWarning}" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
                 <Grid x:Name="BudgetCharts" ColumnSpacing="18" RowSpacing="18" SizeChanged="OnBudgetSizeChanged">
@@ -370,7 +369,7 @@
                   </Border>
                   <Border Grid.Column="1" Style="{StaticResource PanelCardStyle}" Padding="20" VerticalAlignment="Top">
                     <StackPanel Spacing="20"><StackPanel Spacing="4"><TextBlock Text="每日费用" Style="{StaticResource SectionHeadingStyle}"/><TextBlock Text="合计（人民币）" Style="{StaticResource CaptionStyle}"/></StackPanel><views:BudgetChart x:Name="DailyChart" Data="{Binding DailyCosts}" Height="230"/><ScrollViewer MaxHeight="408" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,12,0"><ItemsRepeater ItemsSource="{Binding DailyCosts}"><ItemsRepeater.ItemTemplate><DataTemplate>
-<Grid Padding="8,12" ColumnSpacing="18" Background="Transparent" views:InstantTip.FollowPointer="True" views:InstantTip.Text="{Binding Original}"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+<Grid Padding="8,12" ColumnSpacing="18" Background="Transparent" views:InstantTip.FollowPointer="True" views:InstantTip.Text="{Binding MixedCurrencies}"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
 <TextBlock Text="{Binding Label}" TextWrapping="Wrap"/><TextBlock Grid.Column="1" Text="{Binding Renminbi}"/>
 </Grid></DataTemplate></ItemsRepeater.ItemTemplate></ItemsRepeater></ScrollViewer></StackPanel>
                   </Border>
@@ -383,7 +382,7 @@
                       <Grid Background="Transparent" MinHeight="36" views:InstantTip.FollowPointer="True" views:InstantTip.Text="{Binding Original}" ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Label}" TextWrapping="Wrap" Style="{StaticResource CardHeadingStyle}" VerticalAlignment="Center"/><TextBlock Grid.Column="1" Text="{Binding Renminbi}" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/></Grid>
                       <Grid><TextBlock Text="费用明细" Style="{StaticResource CaptionStyle}"/><TextBlock Text="合计（人民币）" HorizontalAlignment="Right" Style="{StaticResource CaptionStyle}"/></Grid>
                       <ItemsRepeater ItemsSource="{Binding Items}"><ItemsRepeater.ItemTemplate><DataTemplate>
-                        <Grid Padding="0,10" ColumnSpacing="16" Background="Transparent" views:InstantTip.FollowPointer="True" views:InstantTip.Text="{Binding Original}"><Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Grid Padding="0,10" ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                           <TextBlock Text="{Binding Date}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Grid.Column="1" Text="{Binding Name}" TextWrapping="Wrap"/><TextBlock Grid.Column="2" Text="{Binding Renminbi}"/>
                         </Grid>
                       </DataTemplate></ItemsRepeater.ItemTemplate></ItemsRepeater>
@@ -404,17 +403,16 @@
                 <views:ClickComboBox Width="180" ItemsSource="{Binding TypeFilters}" DisplayMemberPath="Label" SelectedValuePath="Key" SelectedValue="{Binding FilterType,Mode=TwoWay}" />
                 <views:ClickComboBox Width="160" ItemsSource="{Binding StatusFilters}" DisplayMemberPath="Label" SelectedValuePath="Key" SelectedValue="{Binding FilterStatus,Mode=TwoWay}" />
               </StackPanel>
-              <Border Grid.Row="2" Background="{ThemeResource AccentTintSubtleBrush}" CornerRadius="8" Padding="12,10"><Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="72"/></Grid.ColumnDefinitions><TextBlock Text="日期" FontSize="12" FontWeight="SemiBold"/><TextBlock Grid.Column="1" Text="类别" FontSize="12" FontWeight="SemiBold"/><TextBlock Grid.Column="2" Text="事项" FontSize="12" FontWeight="SemiBold"/><TextBlock Grid.Column="3" Text="状态" FontSize="12" FontWeight="SemiBold"/><TextBlock Grid.Column="4" Text="操作" FontSize="12" FontWeight="SemiBold"/></Grid></Border>
+              <Border Grid.Row="2" Background="{ThemeResource AccentTintSubtleBrush}" CornerRadius="8" Padding="12,10"><Grid ColumnSpacing="14"><Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions><TextBlock Text="日期" FontSize="12" FontWeight="SemiBold"/><TextBlock Grid.Column="1" Text="类别" FontSize="12" FontWeight="SemiBold"/><TextBlock Grid.Column="2" Text="事项" FontSize="12" FontWeight="SemiBold"/><TextBlock Grid.Column="3" Text="状态" FontSize="12" FontWeight="SemiBold"/></Grid></Border>
               <ListView Grid.Row="3" ItemsSource="{Binding Bookings}" SelectionMode="None" HorizontalContentAlignment="Stretch">
                 <ListView.ItemTemplate>
                   <DataTemplate>
                     <Grid ColumnSpacing="14" Padding="12,14">
-                      <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="72"/></Grid.ColumnDefinitions>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions>
                       <TextBlock Text="{Binding Date}" VerticalAlignment="Center"/>
                       <TextBlock Grid.Column="1" Text="{Binding Type}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                      <StackPanel Grid.Column="2" Spacing="5"><TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="Bold"/><TextBlock Text="{Binding Reservation}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Text="{Binding Details}" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Visibility="{Binding HasDetails,Converter={StaticResource Visible}}"/></StackPanel>
+                      <StackPanel Grid.Column="2" Spacing="5"><TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="Bold"/><TextBlock Text="{Binding Details}" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Visibility="{Binding HasDetails,Converter={StaticResource Visible}}"/></StackPanel>
                       <Button Grid.Column="3" Content="{Binding Status}" Tag="booking-toggle" Click="OnBookingAction" VerticalAlignment="Center"/>
-                      <Button Grid.Column="4" Content="编辑" Tag="item-edit" Click="OnBookingAction" VerticalAlignment="Center"/>
                     </Grid>
                   </DataTemplate>
                 </ListView.ItemTemplate>

@@ -15,7 +15,7 @@ namespace Trip.WinUI.Views;
 // the TotalSteps is the full-window summary card the host shows when the tour completes.
 public sealed class TutorialGuide : Grid, IDisposable
 {
-    public const int FirstTourStep = 3, LastStep = 5, TotalSteps = 7;
+    public const int FirstTourStep = 3, LastStep = 6, TotalSteps = 7;
     readonly MainViewModel vm;
     readonly Action<bool> finished;
     readonly Action<int> highlight;
@@ -30,7 +30,14 @@ public sealed class TutorialGuide : Grid, IDisposable
     readonly HyperlinkButton end = new() { Content = "跳过教程", Padding = new Thickness(6, 4, 6, 4) };
     readonly HashSet<string> initialProjects;
     string guidedProject = "";
-    int initialDays, initialItems;
+    int initialDays;
+    HashSet<string> existingItems = [];
+    internal string NewItemId { get; private set; } = "";
+    internal void PreviewChanged(bool open)
+    {
+        if (open && Step == 5) Go(6);
+        else if (!open && Step == 6) Go(5);
+    }
     internal int Step { get; private set; }
 
     public TutorialGuide(MainViewModel vm, Action<bool> finished, Action<int> highlight)
@@ -65,7 +72,7 @@ public sealed class TutorialGuide : Grid, IDisposable
         SetColumn(next, 3); actions.Children.Add(next);
         useCurrent.Click += (_, _) => { if (Step == 1) UseCurrentDay(); else BeginDay(); };
         back.Click += (_, _) => { if (Step > FirstTourStep) Go(Step - 1); };
-        next.Click += (_, _) => { if (Step >= LastStep) finished(true); else if (Step >= FirstTourStep) Go(Step + 1); };
+        next.Click += (_, _) => { if (Step >= LastStep) finished(true); else if (Step == FirstTourStep) Go(4); };
         end.Click += (_, _) => finished(false);
         content.Children.Add(actions); Children.Add(content);
         vm.PropertyChanged += OnChanged; vm.Items.CollectionChanged += OnItemsChanged;
@@ -73,12 +80,18 @@ public sealed class TutorialGuide : Grid, IDisposable
     }
     void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (Step == 4 && e.PropertyName == nameof(vm.BudgetEnabled)) Render();
+        if (Step == 4 && vm.BudgetEnabled && e.PropertyName == nameof(vm.View) && vm.View == "budget") Go(5);
         if (Step == 0 && vm.Project != null && !initialProjects.Contains(vm.Project.S("id"))) BeginDay();
         else if (Step == 1 && vm.Project?.S("id") == guidedProject && vm.Project.A("days").Count > initialDays) BeginItem();
     }
     void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (Step == 2 && vm.Project?.S("id") == guidedProject && vm.Project.Entries().Count() > initialItems) Go(FirstTourStep);
+        if (Step != 2 || vm.Project?.S("id") != guidedProject) return;
+        var added = vm.Project.Entries().FirstOrDefault(e => !existingItems.Contains(e.Item.S("id")));
+        if (added.Item == null) return;
+        NewItemId = added.Item.S("id");
+        Go(FirstTourStep);
     }
     void BeginDay()
     {
@@ -89,7 +102,7 @@ public sealed class TutorialGuide : Grid, IDisposable
     }
     void BeginItem()
     {
-        initialItems = vm.Project?.Entries().Count() ?? 0;
+        existingItems = vm.Project!.Entries().Select(e => e.Item.S("id")).ToHashSet();
         Go(2);
     }
     internal void UseCurrentDay() { if (vm.Day != null) BeginItem(); }
@@ -97,7 +110,7 @@ public sealed class TutorialGuide : Grid, IDisposable
     {
         Step = step;
         // The drag step points at a module card, which only exists on the itinerary page.
-        if (step == FirstTourStep && vm.HasProject) vm.View = "itinerary";
+        if (step is FirstTourStep or 4 && vm.HasProject) vm.View = "itinerary";
         Render();
     }
     void RenderDots()
@@ -113,19 +126,20 @@ public sealed class TutorialGuide : Grid, IDisposable
         progress.Text = $"{(Step < FirstTourStep ? "动手操作" : "认识功能")}  ·  {Step + 1} / {TotalSteps}";
         (heading.Text, detail.Text, target.Text) = Step switch
         {
-            0 => ("创建旅行项目", "一个项目保存一次旅行的全部安排。点击“新建项目”，填写名称后保存，其他选项可以先保持默认。", "① 点击高亮的“新建项目”"),
-            1 => ("添加第一天", "每个行程日对应一个日期和城市。点击“＋”，选好日期、填写城市后保存。", "② 点击高亮的“＋”"),
-            2 => ("添加行程模块", "景点、交通、住宿、餐饮都是行程模块。点击“添加模块”，选择类型并填写内容。", "③ 点击高亮的“添加模块”"),
-            3 => ("拖动调整顺序", "按住模块右下角的“拖动”上下移动，就能调整当天的先后顺序；拖到列表边缘时页面会自动滚动。", "可以现在试试，或点击“下一步”"),
-            4 => (budget ? "预算与预订" : "预订清单",
-                  budget ? "顶部标签可切换页面：“预算”按分类和日期汇总费用，“预订”集中列出需要预约或购票的项目。" : "顶部的“预订”标签集中列出需要预约或购票的项目，方便逐一确认。",
-                  "可以点击标签看看，再回来继续"),
-            _ => ("导出与分享", "规划完成后点击“导出 PDF”，可以生成行程单等文档。所有修改都会自动保存，按 Ctrl+Z 可撤销。", "随时点击高亮的“导出 PDF”"),
+            0 => ("这次旅行去哪儿？", "先建一个项目，把这次旅行的安排放在一起。已有项目也可以接着用。", "点击「新建项目」"),
+            1 => ("安排第一天", "选好日期，写下当天所在的城市。一天去几个城市也可以写在一起。", "点击日期栏右侧的「＋」"),
+            2 => ("记下第一项安排", "从一个景点、一段车程或一晚住宿开始。没有确定的时间和费用可以留空。", "点击顶栏的「添加模块」"),
+            3 => ("调整当天的顺序", "同一天有多项安排时，按住「拖动」就能上下换位。这里只标出你刚添加的那一项。", "找到拖动把手后，点击「下一步」"),
+            4 => budget ? ("看看这趟旅行要花多少", "每项安排中填写的金额会汇总到这里，可以按类别和日期查看。", "点击「预算」")
+                        : ("打开项目预算", "这个项目的预算已关闭。在项目设置中打开「启用预算」并保存，就能查看费用。", "点击「项目设置」"),
+            5 => ("预览行程单", "打开预览，看看行程在纸上是什么样子。", "点击右上角的「导出 PDF」"),
+            _ => ("保存这份行程单", "选好文档类型后，点击「保存 PDF」选择保存位置。也可以直接结束教程。", "需要文件时，点击上方的「保存 PDF」"),
         };
         useCurrent.Visibility = Step == 0 && vm.HasProject || Step == 1 && vm.HasDay ? Visibility.Visible : Visibility.Collapsed;
         useCurrent.Content = Step == 1 ? "使用当前行程日" : "使用当前项目";
-        back.Visibility = Step > FirstTourStep ? Visibility.Visible : Visibility.Collapsed;
-        next.Visibility = Step >= FirstTourStep ? Visibility.Visible : Visibility.Collapsed;
+        back.Visibility = Step is 4 or 5 ? Visibility.Visible : Visibility.Collapsed;
+        next.Content = Step == LastStep ? "完成教程" : "下一步";
+        next.Visibility = Step is FirstTourStep or LastStep ? Visibility.Visible : Visibility.Collapsed;
         RenderDots();
         highlight(Step);
         Motion.Fade(this, .85f);

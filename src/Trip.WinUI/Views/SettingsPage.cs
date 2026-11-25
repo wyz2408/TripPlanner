@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Trip.App.ViewModels;
 
@@ -28,13 +28,92 @@ public sealed class SettingsPage : Grid
         }
         body.Children.Add(Panel(theme));
         body.SizeChanged += (_, _) => theme.Orientation = body.ActualWidth < 560 ? Orientation.Vertical : Orientation.Horizontal;
+        body.Children.Add(new TextBlock { Text = "常用预约平台", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
+        var manage = new Button();
+        void Count() => manage.Content = $"管理常用平台（{vm.BookingPlatforms.Count}）";
+        Count();
+        manage.Click += async (_, _) =>
+        {
+            var draft = new System.Collections.ObjectModel.ObservableCollection<string>(vm.BookingPlatforms);
+            var fields = new StackPanel { Spacing = 12, MinWidth = 360 };
+            var heading = new Grid();
+            var count = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+            var add = new Button { Content = "＋ 添加平台", HorizontalAlignment = HorizontalAlignment.Right, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+            heading.Children.Add(count); heading.Children.Add(add); fields.Children.Add(heading);
+            var list = new ListView
+            {
+                ItemsSource = draft, MaxHeight = 236, SelectionMode = ListViewSelectionMode.Single,
+                ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+                    """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><StackPanel Orientation="Horizontal" Spacing="12"><FontIcon Glyph="&#xE700;" FontSize="12" Opacity=".65"/><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/></StackPanel></DataTemplate>""")
+            };
+            var hint = new TextBlock { FontSize = 13, Opacity = .78 };
+            void RefreshCount()
+            {
+                count.Text = $"已保存的平台（{draft.Count}）";
+                hint.Text = draft.Count == 0 ? "还没有常用平台。点击「添加平台」开始。" : "选择平台可重命名或删除，拖动行可调整顺序。";
+            }
+            RefreshCount(); draft.CollectionChanged += (_, _) => RefreshCount();
+            fields.Children.Add(hint);
+            var frame = Panel(new PlatformOrderView(list, draft)); frame.Padding = new Thickness(4); fields.Children.Add(frame);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var rename = new Button { Content = "重命名", IsEnabled = false };
+            var remove = new Button { Content = "删除", IsEnabled = false };
+            list.SelectionChanged += (_, _) => rename.IsEnabled = remove.IsEnabled = list.SelectedItem != null;
+            remove.Click += (_, _) => { if (list.SelectedItem is string item) draft.Remove(item); };
+            actions.Children.Add(rename); actions.Children.Add(remove); fields.Children.Add(actions);
+            var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            void EditName(Button anchor, string? original)
+            {
+                var input = new TextBox { Header = original == null ? "新平台名称" : "重命名平台", Text = original ?? "", PlaceholderText = "例如：携程", MaxLength = 200, MinWidth = 240 };
+                var body = new StackPanel { Spacing = 10 };
+                var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+                var confirm = new Button { Content = original == null ? "添加" : "确认更名" };
+                var cancel = new Button { Content = "取消" };
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                buttons.Children.Add(confirm); buttons.Children.Add(cancel);
+                body.Children.Add(input); body.Children.Add(error); body.Children.Add(buttons);
+                var flyout = new Flyout { Content = body, ShouldConstrainToRootBounds = true };
+                void Accept()
+                {
+                    var value = input.Text.Trim();
+                    if (value.Length == 0 || draft.Any(n => n != original && StringComparer.CurrentCultureIgnoreCase.Equals(n, value)))
+                    {
+                        error.Text = value.Length == 0 ? "请输入平台名称。" : "列表中已有此名称。";
+                        error.Visibility = Visibility.Visible; input.Focus(FocusState.Programmatic); return;
+                    }
+                    if (original == null) draft.Add(value); else draft[draft.IndexOf(original)] = value;
+                    list.SelectedItem = value; list.ScrollIntoView(value); flyout.Hide();
+                }
+                flyout.Opened += (_, _) => { input.Focus(FocusState.Programmatic); input.SelectAll(); };
+                confirm.Click += (_, _) => Accept(); cancel.Click += (_, _) => flyout.Hide();
+                input.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; Accept(); } };
+                flyout.ShowAt(anchor);
+            }
+            add.Click += (_, _) => EditName(add, null);
+            rename.Click += (_, _) => { if (list.SelectedItem is string selected) EditName(rename, selected); };
+            fields.Children.Add(feedback);
+            var dialog = new PlannerDialog { Title = "管理常用平台", Content = fields, XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
+                PrimaryButtonText = "保存", CloseButtonText = "取消" };
+            dialog.PrimaryButtonClick += async (_, args) =>
+            {
+                var defer = args.GetDeferral();
+                try
+                {
+                    await vm.SaveBookingPlatforms(string.Join(Environment.NewLine, draft)); Count();
+                }
+                catch (Exception ex) { feedback.Text = ex.Message; args.Cancel = true; }
+                finally { defer.Complete(); }
+            };
+            await dialog.ShowAsync();
+        };
+        body.Children.Add(Panel(manage));
         body.Children.Add(new TextBlock { Text = "使用教程", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Margin = new Thickness(0, 12, 0, 0) });
         var tutorial = new Button { Content = "重新开始教程", MinHeight = 40 };
         tutorial.Click += (_, _) => startTutorial?.Invoke();
         body.Children.Add(Panel(tutorial));
         body.Children.Add(new TextBlock { Text = "关于", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Margin = new Thickness(0, 24, 0, 0) });
         var about = new StackPanel { Spacing = 20 };
-        foreach (var (label, value) in new[] { ("软件名称", "旅行规划"), ("软件版本", "1.0.0"), ("项目格式", ".trip v5 · 整合包 .trippack") })
+        foreach (var (label, value) in new[] { ("软件名称", "旅行规划"), ("软件版本", "1.0.0"), ("项目格式", $".trip v{Trip.Core.Contract.Version} · 整合包 .trippack") })
         {
             var row = new Grid { ColumnSpacing = 24 }; row.ColumnDefinitions.Add(new() { Width = new GridLength(100) }); row.ColumnDefinitions.Add(new());
             row.Children.Add(new TextBlock { Text = label, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });

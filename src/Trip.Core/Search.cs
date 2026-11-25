@@ -69,7 +69,7 @@ public static class ProjectSearch
                     foreach (var l in b.A("legs").Objects()) fields.AddRange([("线路", l.S("service")), ("出发", l.S("from")), ("到达", l.S("to")), ("座位", l.S("seat"))]);
                 else if (b.S("type") != "stay") fields.Add(("地点", b.S("location")));
                 if (b.S("type") == "checklist") fields.AddRange(b.A("checks").Objects().Select(c => ("清单", c.S("text"))));
-                fields.AddRange([("预约", b.S("reservation")), ("备注", b.S("notes"))]); fields.AddRange(BookingInfo.Fields(b));
+                fields.AddRange([("备注", b.S("notes"))]); fields.AddRange(BookingInfo.Fields(b));
                 if (extra != null) fields.AddRange(extra(pid, b.S("id")));
                 string title = Planner.Title(b); if (string.IsNullOrWhiteSpace(title)) title = Contract.Types[b.S("type")];
                 yield return new(SearchKind.Item, pid, d.S("id"), b.S("id"), title, $"{name} · {dayLabel} · {d.S("city")} · {Contract.Types[b.S("type")]}", d.S("date") + "/" + index.ToString("D4"), fields);

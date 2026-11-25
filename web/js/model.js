@@ -2,7 +2,7 @@
 // Files written here must open unchanged in the Windows app, so validation mirrors the C# rules exactly.
 (function (root, factory) { const api = factory(); if (typeof module === 'object') module.exports = api; else root.TripModel = api; })(globalThis, () => {
 'use strict';
-const VERSION = 5, MAX_BYTES = 10 * 1024 * 1024, utf8 = new TextEncoder();
+const VERSION = 6, MAX_BYTES = 10 * 1024 * 1024, utf8 = new TextEncoder();
 const OLD = '该文件版本过旧，当前版本不支持打开。', NEWER = '该文件由更新版本的旅行规划创建，请升级软件后再打开。';
 const types = { activity: '景点与活动', transport: '交通', stay: '住宿', meal: '餐饮', note: '自由备注', checklist: '事项清单' };
 const currencies = { CNY: '人民币', JPY: '日元', GBP: '英镑', USD: '美元', EUR: '欧元', HKD: '港币', NZD: '新西兰元' };
@@ -11,8 +11,8 @@ const modes = ['飞机', '铁路', '地铁', '公交', '步行', '驾车', '出�
 const noService = ['步行', '驾车', '出租车'];
 const bookings = { unknown: '未设置', none: '无需预订', pending: '待预订', booked: '已预订' };
 const stayActions = ['入住', '退房', '回酒店'];
-const infoKeys = ['provider', 'confirmation', 'contact', 'link', 'deadline'];
-const infoLabels = { provider: '预订平台', confirmation: '确认号', contact: '联系方式', link: '预订链接', deadline: '截止日期' };
+const infoKeys = ['provider', 'contact', 'deadline'];
+const infoLabels = { provider: '预订平台', contact: '联系方式', deadline: '截止日期' };
 
 function uid() {
   const c = globalThis.crypto;
@@ -77,7 +77,7 @@ function pointUtc(p, point) { if (!point.time) return null; const d = dayById(p,
 const hasBooking = b => b.type !== 'checklist' && (b.type !== 'stay' || b.action === '入住');
 const hasCost = b => b.type !== 'stay' || b.action === '入住';
 const currencyMap = p => ({ ...currencies, ...p.settings.money.customCurrencies });
-const emptyInfo = () => ({ provider: '', confirmation: '', contact: '', link: '', deadline: '' });
+const emptyInfo = () => ({ provider: '', contact: '', deadline: '' });
 
 function read(raw) {
   check(utf8.encode(raw).length <= MAX_BYTES, '项目文件超过 10 MiB。');
@@ -88,10 +88,15 @@ function read(raw) {
     if (!Object.hasOwn(env, 'version') || typeof env.version === 'number' && env.version < 4) throw new TripError(OLD);
     if (typeof env.version === 'number' && env.version > VERSION) throw new TripError(NEWER);
   }
-  check(env.format === 'trip-planner' && (env.version === 4 || env.version === VERSION), '不支持此项目文件格式或版本。');
+  check(env.format === 'trip-planner' && ([4, 5, VERSION].includes(env.version)), '不支持此项目文件格式或版本。');
   keys(env, ['format', 'version', 'project']); check(isObj(env.project));
   const p = clone(env.project);
   if (env.version === 4) upgrade(p);
+  if (env.version < 6 && Array.isArray(p.days)) for (const day of p.days)
+    for (const item of (Array.isArray(day?.items) ? day.items : [])) if (isObj(item)) {
+      delete item.reservation;
+      if (isObj(item.bookingInfo)) { delete item.bookingInfo.confirmation; delete item.bookingInfo.link; }
+    }
   validate(p); return p;
 }
 // v4 → v5: every bookable module gains an empty `bookingInfo`.
@@ -108,8 +113,7 @@ function write(p) {
 }
 function validateInfo(info) {
   keys(info, infoKeys); for (const k of infoKeys) text(info[k], 1000);
-  check(info.provider.length <= 200 && info.confirmation.length <= 100 && info.contact.length <= 200, '预订信息超出长度限制。');
-  check(info.link === '' || isLink(info.link), '预订链接无效。');
+  check(info.provider.length <= 200 && info.contact.length <= 200, '预订信息超出长度限制。');
   check(info.deadline === '' || isDate(info.deadline), '预订截止日期无效。');
 }
 function validateCost(cost, cs) {
@@ -141,16 +145,21 @@ function validateInternal(p) {
   for (const d of p.days) for (const b of d.items) {
     check(isObj(b) && Object.hasOwn(types, b.type)); const type = b.type; const fields = ['id', 'type', 'notes'];
     fields.push(...(type === 'transport' ? ['legs'] : type === 'stay' ? ['place', 'action', 'schedule'] : type === 'checklist' ? ['name', 'location', 'schedule', 'checks'] : ['name', 'location', 'schedule']));
-    if (hasBooking(b)) fields.push('booking', 'reservation', 'bookingInfo'); if (hasCost(b)) fields.push('cost');
+    if (type === 'stay' && hasCost(b) && Object.hasOwn(b, 'stayPeriod')) {
+      fields.push('stayPeriod'); keys(b.stayPeriod, ['start', 'end']);
+      const start = p.days.findIndex(d => d.id === b.stayPeriod.start), end = p.days.findIndex(d => d.id === b.stayPeriod.end);
+      check(start >= 0 && end > start && dayNum(p.days[end].date) - dayNum(p.days[start].date) === end - start, '住宿日期无效或缺少行程日。');
+    }
+    if (hasBooking(b)) fields.push('booking', 'bookingInfo'); if (hasCost(b)) fields.push('cost');
     keys(b, fields); claim(b.id); text(b.notes);
-    if (hasBooking(b)) { check(Object.hasOwn(bookings, b.booking)); text(b.reservation, 1000); validateInfo(b.bookingInfo); }
+    if (hasBooking(b)) { check(Object.hasOwn(bookings, b.booking)); validateInfo(b.bookingInfo); }
     if (hasCost(b) && b.cost !== null) validateCost(b.cost, cs);
     if (type !== 'transport') {
       const sc = b.schedule; check(isObj(sc));
       switch (sc.mode) {
         case 'none': keys(sc, ['mode']); break;
         case 'period': keys(sc, ['mode', 'label']); name(sc.label); break;
-        case 'time': keys(sc, ['mode', 'start', 'end', 'endDayOffset']); text(sc.start, 5); text(sc.end, 5); check(isClock(sc.start) && isClock(sc.end)); number(sc.endDayOffset, 0, 2, true);
+        case 'time': keys(sc, ['mode', 'start', 'end', 'endDayOffset']); text(sc.start, 5); text(sc.end, 5); check(isClock(sc.start) && isClock(sc.end)); number(sc.endDayOffset, 0, dayNum('9999-12-31') - dayNum(d.date), true);
           check(sc.endDayOffset !== 0 || sc.start === '' || sc.end === '' || sc.end >= sc.start, '结束时间早于开始时间。'); break;
         default: check(false);
       }
@@ -190,7 +199,7 @@ function newItem(type, p, dayId) {
   const b = { id: uid(), type, notes: '' };
   if (type === 'transport') b.legs = [newLeg(p, dayId)];
   else { b.schedule = { mode: 'none' }; if (type === 'stay') { b.place = ''; b.action = '入住'; } else { b.name = ''; b.location = ''; if (type === 'checklist') b.checks = []; } }
-  if (hasBooking(b)) { b.booking = 'unknown'; b.reservation = ''; b.bookingInfo = emptyInfo(); }
+  if (hasBooking(b)) { b.booking = 'unknown'; b.bookingInfo = emptyInfo(); }
   b.cost = null; return b;
 }
 function title(b) {
@@ -208,7 +217,12 @@ const costText = c => `${c.currency} ${fmt(c.amount)}` + (c.basis === 'person' ?
 function rows(p) {
   const out = [], dates = Object.fromEntries(p.days.map(d => [d.id, d.date]));
   for (const { day, item } of entries(p)) {
-    if (item.cost) out.push({ date: day.date, type: item.type, name: title(item), currency: item.cost.currency, amount: costTotal(item.cost) });
+    if (item.cost && item.stayPeriod) {
+      const nights = p.days.slice(p.days.findIndex(d => d.id === item.stayPeriod.start), p.days.findIndex(d => d.id === item.stayPeriod.end));
+      const cents = Math.round(costTotal(item.cost) * 100);
+      nights.forEach((d,i) => out.push({ date:d.date, type:item.type, name:title(item), currency:item.cost.currency,
+        amount:(Math.round(cents*(i+1)/nights.length)-Math.round(cents*i/nights.length))/100 }));
+    } else if (item.cost) out.push({ date: day.date, type: item.type, name: title(item), currency: item.cost.currency, amount: costTotal(item.cost) });
     if (item.type === 'transport') item.legs.forEach((l, i) => { if (l.cost) out.push({ date: dates[l.departure.dayId], type: item.type, name: `第 ${i + 1} 程 · ${l.from} → ${l.to}`, currency: l.cost.currency, amount: costTotal(l.cost) }); });
   }
   return out;
@@ -245,7 +259,6 @@ function details(p, b, withCosts = true, withNotes = true) {
   });
   else if (b.type === 'stay') lines.push('行动：' + b.action);
   else if (b.location) lines.push('地点：' + b.location);
-  if (b.reservation) lines.push('预约说明：' + b.reservation);
   for (const f of infoFields(b)) lines.push(f.label + '：' + f.text);
   if (withCosts && b.cost) lines.push(`金额：${b.cost.currency} ${fmt(b.cost.amount)}` + (b.cost.basis === 'person' ? ` / 人 × ${b.cost.count}` : ''));
   if (withNotes && b.notes) lines.push('备注：' + b.notes);
@@ -265,12 +278,23 @@ function duplicate(p) {
   const c = clone(p); c.id = uid(); c.name = p.name.slice(0, 196) + '（副本）';
   for (const person of c.settings.participants) person.id = uid();
   const map = Object.fromEntries(c.days.map(d => [d.id, uid()]));
-  for (const d of c.days) { d.id = map[d.id]; for (const b of d.items) { b.id = uid(); if (b.type === 'transport') for (const l of b.legs) for (const k of ['departure', 'arrival']) l[k].dayId = map[l[k].dayId]; } }
+  for (const d of c.days) { d.id = map[d.id]; for (const b of d.items) { b.id = uid(); if (b.stayPeriod) for (const key of ['start','end']) b.stayPeriod[key] = map[b.stayPeriod[key]]; if (b.type === 'transport') for (const l of b.legs) for (const k of ['departure', 'arrival']) l[k].dayId = map[l[k].dayId]; } }
   validate(c); return c;
 }
 // Moving a transport to another day shifts every leg's day by the same number of days.
 function reanchor(p, b, source, target) {
-  if (b.type !== 'transport' || source === target) return;
+  if (source === target) return;
+  if (b.stayPeriod) {
+    const delta = dayNum(target.date) - dayNum(source.date);
+    const shifted = {};
+    for (const key of ['start','end']) {
+      const date = addDays(dayById(p, b.stayPeriod[key]).date, delta);
+      const next = p.days.find(d => d.date === date);
+      check(next, '目标行程日不足以容纳此住宿区间，请先新增对应日期。'); shifted[key] = next.id;
+    }
+    b.stayPeriod = shifted;
+  }
+  if (b.type !== 'transport') return;
   const delta = dayNum(target.date) - dayNum(source.date);
   for (const l of b.legs) for (const k of ['departure', 'arrival']) {
     const date = addDays(dayById(p, l[k].dayId).date, delta), next = p.days.find(d => d.date === date);

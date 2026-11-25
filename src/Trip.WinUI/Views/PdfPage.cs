@@ -32,6 +32,23 @@ public sealed class PdfPage : Grid, IDisposable
     PrintLayout? layout;
     int revision;
     bool disposed;
+    internal Button SaveButton => save;
+    readonly StackPanel options = new() { Spacing = 18 };
+    internal void PlaceGuide(TutorialGuide guide)
+    {
+        save.BorderThickness = new Thickness(2);
+        save.BorderBrush = Palette.Get("TutorialHighlightBrush", save);
+        ColumnDefinitions[0].Width = new GridLength(320);
+        guide.Width = double.NaN; guide.Margin = new Thickness(0);
+        guide.HorizontalAlignment = HorizontalAlignment.Stretch;
+        options.Children.Insert(options.Children.IndexOf(save) + 1, guide);
+    }
+    internal void RemoveGuide(TutorialGuide guide)
+    {
+        save.ClearValue(Control.BorderBrushProperty); save.ClearValue(Control.BorderThicknessProperty);
+        options.Children.Remove(guide);
+        ColumnDefinitions[0].Width = new GridLength(210);
+    }
     public bool IsReady => save.IsEnabled;
     public int PreviewPageCount => preview.Items.Count;
     public sealed record Sheet(uint Index, double Width, double Height);
@@ -45,7 +62,6 @@ public sealed class PdfPage : Grid, IDisposable
         var heading = new Grid(); heading.ColumnDefinitions.Add(new()); heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
         var close = new Button { Content = "← 返回行程" }; close.Click += (_, _) => back(); title.Children.Add(close); title.Children.Add(new TextBlock { Text = "导出 PDF", FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.Bold }); heading.Children.Add(title); SetColumn(pageCount, 1); heading.Children.Add(pageCount); SetColumnSpan(heading, 2); Children.Add(heading);
-        var options = new StackPanel { Spacing = 18 };
         mode = new ClickComboBox { Header = "文档类型", HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = ExportService.Modes.Where(x => x.Key != "budget" || project.Features().B("budget")).Select(x => new Choice(x.Key, x.Value)).ToList(), DisplayMemberPath = "Label", SelectedValuePath = "Key", SelectedValue = "itinerary" };
         options.Children.Add(mode); options.Children.Add(costs); options.Children.Add(notes); options.Children.Add(each);
         save.Style = (Style)Application.Current.Resources["AccentButtonStyle"]; save.HorizontalAlignment = HorizontalAlignment.Stretch; save.Click += async (_, _) => await Save(); options.Children.Add(save); options.Children.Add(status);
@@ -96,8 +112,9 @@ public sealed class PdfPage : Grid, IDisposable
     async Task Generate()
     {
         int ticket = ++revision; save.IsEnabled = false;
-        each.IsEnabled = mode.SelectedValue as string == "itinerary";
-        var options = new ExportOptions(mode.SelectedValue as string ?? "itinerary", costs.IsChecked == true, notes.IsChecked == true, each.IsChecked == true);
+        bool detailed = mode.SelectedValue as string == "itinerary";
+        each.Visibility = detailed ? Visibility.Visible : Visibility.Collapsed;
+        var options = new ExportOptions(mode.SelectedValue as string ?? "itinerary", costs.IsChecked == true, notes.IsChecked == true, detailed && each.IsChecked == true);
         // Coalesce rapid option changes before starting PDF layout/rendering.
         await Task.Delay(100);
         if (disposed || ticket != revision) return;

@@ -11,7 +11,14 @@ public sealed class Dialogs
     public bool Editing { get; private set; }
     public void Show(FormViewModel form)
     {
-        var window = new FormWindow { DataContext = form, Owner = Owner }; form.Saved += () => window.DialogResult = true; Editing = true; try { window.ShowDialog(); } finally { Editing = false; }
+        void ShowChild(FormViewModel child)
+        {
+            var editor = new FormWindow { DataContext = child, Owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? Owner };
+            child.Saved += () => editor.DialogResult = true;
+            editor.ShowDialog();
+        }
+        form.ChildRequested += ShowChild;
+        var window = new FormWindow { DataContext = form, Owner = Owner }; form.Saved += () => window.DialogResult = true; Editing = true; try { window.ShowDialog(); } finally { form.ChildRequested -= ShowChild; Editing = false; }
     }
     public Task<bool> Confirm(string title, string text, string primary = "确定") => Task.FromResult(MessageBox.Show(Owner!, text, title, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK);
     public void Error(string text) => MessageBox.Show(Owner!, text, "旅行规划", MessageBoxButton.OK, MessageBoxImage.Error);

@@ -19,6 +19,7 @@ public sealed class Workspace
     public bool SidebarCollapsed { get; set; }
     public List<string> CollapsedFolders { get; set; } = [];
     public string Theme { get; set; } = "System";
+    public List<string> BookingPlatforms { get; set; } = [];
 }
 public sealed class WorkspaceStore
 {

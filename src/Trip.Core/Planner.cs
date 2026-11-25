@@ -2,7 +2,7 @@
 
 namespace Trip.Core;
 
-public record CostRow(string Date, string Category, string Name, string Currency, decimal Amount);
+public record CostRow(string Date, string Category, string Name, string Currency, decimal Amount, int? People = null);
 public record Totals(Dictionary<string, decimal> Currencies, string[] Missing, decimal? Total);
 public static class Planner
 {
@@ -12,7 +12,7 @@ public static class Planner
     public static JsonObject Item(string type, JsonObject p, string dayId)
     {
         var b = J.Obj(new { id = J.Id(), type, notes = "" }); if (type == "transport") b["legs"] = new JsonArray(Leg(p, dayId)); else { b["schedule"] = J.Obj(new { mode = "none" }); if (type == "stay") { b["place"] = ""; b["action"] = "入住"; } else { b["name"] = ""; b["location"] = ""; if (type == "checklist") b["checks"] = new JsonArray(); } }
-        if (Contract.HasBooking(b)) { b["booking"] = "unknown"; b["reservation"] = ""; b["bookingInfo"] = BookingInfo.Empty(); }
+        if (Contract.HasBooking(b)) { b["booking"] = "unknown"; b["bookingInfo"] = BookingInfo.Empty(); }
         b["cost"] = null; return b;
     }
     public static string Title(JsonObject b) => b.S("type") == "stay" ? b.S("place") : b.S("type") == "transport" ? string.Join(" → ", b.A("legs").Objects().SelectMany(l => new[] { l.S("from"), l.S("to") }).Aggregate(new List<string>(), (a, s) => { if (a.LastOrDefault() != s) a.Add(s); return a; })) : b.S("name");
@@ -30,29 +30,39 @@ public static class Planner
     public static string CostText(JsonObject cost) => $"{cost.S("currency")} {cost.N("amount"):N2}" +
         (cost.S("basis") == "person" ? $" / 人 × {cost.I("count")}  ·  合计 {CostTotal(cost):N2}" : "  ·  合计");
     public static string AmountSummary(JsonObject item) => string.Join("；", Costs(item).GroupBy(c => c.S("currency")).Select(g => $"{g.Key} {g.Sum(CostTotal):N2}"));
-    public static JsonObject? CombinedCost(JsonObject project, JsonObject item)
-    {
-        var groups = Costs(item).GroupBy(c => c.S("currency")).ToList();
-        if (groups.Count == 0) return null;
-        if (groups.Count == 1) return J.Obj(new { amount = groups[0].Sum(CostTotal), currency = groups[0].Key, basis = "total" });
-        var total = Sum(project, Costs(item).Select(c => new CostRow("", "", "", c.S("currency"), CostTotal(c))));
-        Contract.Require(total.Total.HasValue, "请先补全汇率，再将多币种交通转换为其他模块。");
-        return J.Obj(new { amount = total.Total!.Value, currency = "CNY", basis = "total" });
-    }
     public static List<CostRow> Rows(JsonObject project)
     {
+        static int? People(JsonObject cost) => cost.S("basis") == "person" ? cost.I("count") : null;
         var rows = new List<CostRow>();
         var dates = project.A("days").Objects().ToDictionary(d => d.S("id"), d => d.S("date"));
         foreach (var (day, item) in project.Entries())
         {
             string category = Contract.Types[item.S("type")];
-            if (item["cost"] is JsonObject cost) rows.Add(new(day.S("date"), category, Title(item), cost.S("currency"), CostTotal(cost)));
-            if (item.S("type") != "transport") continue;
-            foreach (var (leg, index) in item.A("legs").Objects().Select((leg, index) => (leg, index)))
+            var legs = item.S("type") == "transport" ? item.A("legs").Objects().ToList() : null;
+            string name = legs == null ? Title(item) : $"{legs[0].S("from")} → {legs[^1].S("to")}";
+            if (item["cost"] is JsonObject cost)
+            {
+                var total = CostTotal(cost);
+                if (item["stayPeriod"] is JsonObject period)
+                {
+                    var nights = project.A("days").Objects().SkipWhile(d => d.S("id") != period.S("start"))
+                        .TakeWhile(d => d.S("id") != period.S("end")).ToList();
+                    decimal allocated = 0;
+                    for (int i = 0; i < nights.Count; i++)
+                    {
+                        decimal cumulative = Round(total * (i + 1) / nights.Count);
+                        rows.Add(new(nights[i].S("date"), category, name, cost.S("currency"), cumulative - allocated, People(cost)));
+                        allocated = cumulative;
+                    }
+                }
+                else rows.Add(new(day.S("date"), category, name, cost.S("currency"), total, People(cost)));
+            }
+            if (legs == null) continue;
+            foreach (var leg in legs)
                 if (leg["cost"] is JsonObject fare)
                 {
                     var departureDate = dates[leg.O("departure").S("dayId")];
-                    rows.Add(new(departureDate, category, $"第 {index + 1} 程 · {leg.S("from")} → {leg.S("to")}", fare.S("currency"), CostTotal(fare)));
+                    rows.Add(new(departureDate, category, name, fare.S("currency"), CostTotal(fare), People(fare)));
                 }
         }
         return rows;
@@ -74,17 +84,40 @@ public static class Planner
                 if (costs && l["cost"] is JsonObject fare) time += (time == "" ? "" : "\n") + "金额：" + CostText(fare);
                 lines.Add($"第{i + 1}程  {l.S("from")} → {l.S("to")}\n{string.Join(" · ", new[] { l.S("mode"), l.S("service"), l.S("seat"), time }.Where(x => x != ""))}");
             }
-        else if (b.S("type") == "stay") lines.Add("行动：" + b.S("action")); else if (b.S("location") != "") lines.Add("地点：" + b.S("location"));
-        if (b.S("reservation") != "") lines.Add("预约说明：" + b.S("reservation")); foreach (var (label, text) in BookingInfo.Fields(b)) lines.Add(label + "：" + text); if (costs && b["cost"] is JsonObject c) lines.Add($"金额：{c.S("currency")} {c.N("amount"):N2}" + (c.S("basis") == "person" ? $" / 人 × {c.I("count")}" : "")); if (notes && b.S("notes") != "") lines.Add("备注：" + b.S("notes")); return string.Join("\n", lines);
+        else if (b.S("type") == "stay") lines.Add("住宿操作：" + b.S("action")); else if (b.S("location") != "") lines.Add("地点：" + b.S("location"));
+        foreach (var (label, text) in BookingInfo.Fields(b)) lines.Add(label + "：" + text); if (costs && b["cost"] is JsonObject c) lines.Add($"金额：{c.S("currency")} {c.N("amount"):N2}" + (c.S("basis") == "person" ? $" / 人 × {c.I("count")}" : "")); if (notes && b.S("notes") != "") lines.Add("备注：" + b.S("notes")); return string.Join("\n", lines);
     }
     public static JsonObject Duplicate(JsonObject p)
     {
-        var c = p.Copy(); c["id"] = J.Id(); c["name"] = p.S("name")[..Math.Min(196, p.S("name").Length)] + "（副本）"; foreach (var person in c.Settings().A("participants").Objects()) person["id"] = J.Id(); var map = c.A("days").Objects().ToDictionary(d => d.S("id"), _ => J.Id()); foreach (var d in c.A("days").Objects()) { d["id"] = map[d.S("id")]; foreach (var b in d.A("items").Objects()) { b["id"] = J.Id(); if (b.S("type") == "transport") foreach (var l in b.A("legs").Objects()) foreach (var key in new[] { "departure", "arrival" }) l.O(key)["dayId"] = map[l.O(key).S("dayId")]; } }
+        var c = p.Copy(); c["id"] = J.Id(); c["name"] = p.S("name")[..Math.Min(196, p.S("name").Length)] + "（副本）"; foreach (var person in c.Settings().A("participants").Objects()) person["id"] = J.Id(); var map = c.A("days").Objects().ToDictionary(d => d.S("id"), _ => J.Id()); foreach (var d in c.A("days").Objects()) { d["id"] = map[d.S("id")]; foreach (var b in d.A("items").Objects()) { b["id"] = J.Id(); if (b["stayPeriod"] is JsonObject period) foreach (var key in new[] { "start", "end" }) period[key] = map[period.S(key)]; if (b.S("type") == "transport") foreach (var l in b.A("legs").Objects()) foreach (var key in new[] { "departure", "arrival" }) l.O(key)["dayId"] = map[l.O(key).S("dayId")]; } }
         Contract.Validate(c); return c;
     }
     public static void Reanchor(JsonObject p, JsonObject b, JsonObject source, JsonObject target)
     {
-        if (b.S("type") != "transport" || source == target) return; var delta = J.Date(target.S("date")).DayNumber - J.Date(source.S("date")).DayNumber; foreach (var l in b.A("legs").Objects()) foreach (var key in new[] { "departure", "arrival" }) { var point = l.O(key); var old = p.A("days").Objects().First(d => d.S("id") == point.S("dayId")); var date = J.Date(old.S("date")).AddDays(delta).ToString("yyyy-MM-dd"); var next = p.A("days").Objects().FirstOrDefault(d => d.S("date") == date); Contract.Require(next != null, "目标行程日不足以容纳此交通安排，请先新增对应日期。"); point["dayId"] = next!.S("id"); }
+        if (source == target) return;
+        var days = p.A("days").Objects().ToList();
+        int delta = J.Date(target.S("date")).DayNumber - J.Date(source.S("date")).DayNumber;
+        string Shift(string id, string message)
+        {
+            var old = days.First(d => d.S("id") == id);
+            int shifted = J.Date(old.S("date")).DayNumber + delta;
+            return days.FirstOrDefault(d => J.Date(d.S("date")).DayNumber == shifted)?.S("id")
+                ?? throw new InvalidDataException(message);
+        }
+        if (b["stayPeriod"] is JsonObject period)
+        {
+            const string message = "目标行程日不足以容纳此住宿区间，请先新增对应日期。";
+            var start = Shift(period.S("start"), message);
+            var end = Shift(period.S("end"), message);
+            period["start"] = start; period["end"] = end;
+        }
+        if (b.S("type") != "transport") return;
+        foreach (var leg in b.A("legs").Objects())
+            foreach (var key in new[] { "departure", "arrival" })
+            {
+                var point = leg.O(key);
+                point["dayId"] = Shift(point.S("dayId"), "目标行程日不足以容纳此交通安排，请先新增对应日期。");
+            }
     }
     public static void SortDays(JsonObject p) { var sorted = p.A("days").Objects().OrderBy(d => d.S("date")).ToList(); p.A("days").Clear(); foreach (var d in sorted) p.A("days").Add(d); }
 }

@@ -15,7 +15,7 @@ public sealed class TutorialWelcome : Grid
         new[]
         {
             ("", "动手创建", "在实际界面中新建项目、添加行程日和第一个模块，完成一步自动进入下一步"),
-            ("", "认识功能", "拖动排序、预算与预订、导出 PDF，按自己的节奏前后翻看"),
+            ("", "认识功能", "找到模块的拖动把手，查看费用，再预览一份 PDF 行程单"),
             ("", "约 2 分钟", "随时可以跳过，之后也能在设置中重新开始")
         }, ("开始教程", start), ("跳过教程", skip)) { }
     // The closing card mirrors the welcome, recapping what the guide covered.

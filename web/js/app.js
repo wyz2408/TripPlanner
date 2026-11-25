@@ -401,7 +401,6 @@ function selectDay(id) {
 function bookingSummary(b) {
   if (!M.hasBooking(b)) return '';
   const i = b.bookingInfo, parts = [];
-  if (i.confirmation) parts.push('确认号 ' + esc(i.confirmation));
   if (i.provider) parts.push(esc(i.provider));
   if (i.deadline) { const late = b.booking === 'pending' && i.deadline < today(); parts.push(`截止 ${i.deadline.slice(5)}` + (late ? '<span class="late">（已过期）</span>' : '')); }
   return parts.join('  ·  ');
@@ -409,7 +408,6 @@ function bookingSummary(b) {
 function facts(b) {
   const out = [];
   if (b.type !== 'stay' && b.location) out.push(['地点', esc(b.location)]);
-  if (b.reservation) out.push(['预约', esc(b.reservation)]);
   const booking = bookingSummary(b); if (booking) out.push(['预订', booking]);
   if (b.cost) out.push(['金额', esc(M.costText(b.cost))]);
   if (b.notes) out.push(['备注', esc(b.notes)]);
@@ -484,7 +482,7 @@ function bookingsView() {
 function bookRow(day, b) {
   const summary = bookingSummary(b);
   return `<div class="book-row" data-id="${b.id}"><div class="when"><b>${md(day.date)}</b><span>${week(day.date)}</span></div><span class="type-chip" style="--tc:var(--c-${b.type})">${KIND[b.type]}</span>
-    <div class="main"><div class="name">${esc(M.title(b))}</div>${b.reservation ? `<div class="res">${esc(b.reservation)}</div>` : ''}${summary ? `<div class="det">${summary}</div>` : ''}</div>
+    <div class="main"><div class="name">${esc(M.title(b))}</div>${summary ? `<div class="det">${summary}</div>` : ''}</div>
     <div class="st"><button class="btn status-btn ${b.booking}" data-act="booking-toggle" data-id="${b.id}" data-tip="点击切换为“${b.booking === 'booked' ? '待预订' : '已预订'}”"><span class="status">${M.bookings[b.booking]}</span></button></div>
     <div class="acts"><button class="btn ghost sm" data-act="goto" data-day="${day.id}" data-id="${b.id}">${icon('edit')}编辑</button></div></div>`;
 }
@@ -600,14 +598,14 @@ function openItem(dayId, item, isNew, error = '') {
   const p = state.project, d = M.clone(item);
   d.$day = dayId;
   if (d.type === 'transport') {
-    if (d.cost) { d.legs[0].cost = d.cost; d.cost = null; } // like Forms.Item: transport fares live on legs
+    d.$fare = d.cost ? 'whole' : 'legs'; uiCost(p, d);
     for (const l of d.legs) { uiCost(p, l); const m = l.timing.minutes ?? 90; l.timing.$h = String(Math.floor(m / 60)); l.timing.$m = String(m % 60); l.timing.label ??= '上午'; }
   } else {
     d.schedule = { start: '', end: '', endDayOffset: 0, label: '上午', ...d.schedule };
     uiCost(p, d);
   }
   // Booking fields stay in the draft even when hidden (e.g. a stay switched to 退房), so switching back keeps them.
-  d.booking ??= 'unknown'; d.reservation ??= ''; d.bookingInfo ??= M.emptyInfo();
+  d.booking ??= 'unknown'; d.bookingInfo ??= M.emptyInfo();
   openDialog({ data: d, isNew, error, origDay: dayId, render: itemForm, save: saveItem });
 }
 function itemForm() {
@@ -615,6 +613,8 @@ function itemForm() {
   const days = p.days.map(x => [x.id, `DAY ${M.dayNumber(p, x)} · ${x.date} · ${x.city}`]);
   let body = '';
   if (type === 'transport') {
+    body += sec('fare', '交通费用', row('', fld('计价范围', sel('$fare', b.$fare, [['legs', '按程填写'], ['whole', '全程总价']], 'data-re'))) +
+      (b.$fare === 'whole' ? costFields(p, '$cost', b.$cost) : ''));
     body += b.legs.map((l, i) => {
       const t = l.timing, k = `legs.${i}`, zones = M.zones.map(z => [z, z]);
       const point = (key, label) => {
@@ -632,7 +632,7 @@ function itemForm() {
         (t.mode === 'duration' ? row('c2', fld('小时', txt(`${k}.timing.$h`, t.$h, 'inputmode="numeric"')), fld('分钟', txt(`${k}.timing.$m`, t.$m, 'inputmode="numeric"'))) : '') +
         (t.mode === 'period' ? row('', fld('时间段', txt(`${k}.timing.label`, t.label, 'maxlength="200"'))) : '') +
         point('departure', '出发') + point('arrival', '到达') +
-        `<h5>金额</h5>` + costFields(p, `${k}.$cost`, l.$cost),
+        (b.$fare === 'legs' ? `<h5>金额</h5>` + costFields(p, `${k}.$cost`, l.$cost) : ''),
         (i > 0 ? act('leg-up', '此程上移', `data-i="${i}"`) : '') + (i < b.legs.length - 1 ? act('leg-down', '此程下移', `data-i="${i}"`) : '') + (b.legs.length > 1 ? act('leg-del', '删除此程', `data-i="${i}"`) : ''));
     }).join('') + sec('legs-add', '', '', act('leg-add', '添加下一程'));
   } else {
@@ -653,10 +653,9 @@ function itemForm() {
   }
   if (M.hasBooking(b)) {
     const i = b.bookingInfo;
-    body += sec('booking', '预订与预约', row('c2', fld('预订状态', sel('booking', b.booking, Object.entries(M.bookings))), fld('预订平台 / 商家', txt('bookingInfo.provider', i.provider, 'maxlength="200"'), '如 携程、酒店官网')) +
-      row('c2', fld('确认号 / 订单号', txt('bookingInfo.confirmation', i.confirmation, 'maxlength="100"')), fld('联系方式', txt('bookingInfo.contact', i.contact, 'maxlength="200"'), '电话或邮箱')) +
-      row('c2', fld('取消 / 付款截止', dateField('bookingInfo.deadline', i.deadline, true), '可留空'), fld('预订链接', txt('bookingInfo.link', i.link, 'maxlength="1000" inputmode="url" placeholder="https://…"'))) +
-      row('', fld('预约说明', area('reservation', b.reservation, 'maxlength="1000"'))));
+    body += sec('booking', '预订与预约', row('', fld('预订状态', sel('booking', b.booking, Object.entries(M.bookings), 'data-re'))) +
+      (b.booking === 'none' ? '' : row('c2', fld('预订平台 / 商家', txt('bookingInfo.provider', i.provider, 'maxlength="200"')), fld('联系方式', txt('bookingInfo.contact', i.contact, 'maxlength="200"'))) +
+      row('', fld('取消 / 付款截止', dateField('bookingInfo.deadline', i.deadline, true), '可留空'))));
   }
   body += sec('notes', '备注', row('', fld('备注', area('notes', b.notes))));
   return { title: '编辑' + M.types[type], body: `<div class="sections">${body}</div>`, foot: formFoot() };
@@ -686,22 +685,22 @@ function buildItem(d) {
       if (t.mode === 'period') { M.check(trim(t.label), '请填写时间段。'); timing = { mode: 'period', label: trim(t.label) }; }
       const pt = x => ({ dayId: x.dayId, time: t.mode === 'time' ? x.time || '' : '', zone: x.zone });
       const leg = { mode: l.mode, service: M.noService.includes(l.mode) ? '' : trim(l.service), from: trim(l.from), to: trim(l.to), seat: trim(l.seat), timing, departure: pt(l.departure), arrival: pt(l.arrival) };
-      const c = cost(l.$cost, label); if (c) leg.cost = c;
+      const c = d.$fare === 'legs' && cost(l.$cost, label); if (c) leg.cost = c;
       return leg;
     });
   } else {
     const s = d.schedule;
     if (s.mode === 'period') M.check(trim(s.label), '请填写时间段。');
     out.schedule = s.mode === 'period' ? { mode: 'period', label: trim(s.label) } : s.mode === 'time' ? { mode: 'time', start: s.start || '', end: s.end || '', endDayOffset: Number(s.endDayOffset) || 0 } : { mode: 'none' };
-    if (type === 'stay') { M.check(trim(d.place), '请填写住宿地点。'); out.place = trim(d.place); out.action = d.action; }
+    if (type === 'stay') { M.check(trim(d.place), '请填写住宿地点。'); out.place = trim(d.place); out.action = d.action; if (d.action === '入住' && d.stayPeriod) out.stayPeriod = M.clone(d.stayPeriod); }
     else { M.check(trim(d.name), '请填写名称。'); out.name = trim(d.name); out.location = trim(d.location); if (type === 'checklist') out.checks = d.checks.map(c => ({ text: trim(c.text), done: !!c.done })).filter(c => c.text); }
   }
   if (M.hasBooking(out)) {
     const i = d.bookingInfo;
-    out.booking = d.booking; out.reservation = trim(d.reservation);
-    out.bookingInfo = { provider: trim(i.provider), confirmation: trim(i.confirmation), contact: trim(i.contact), link: M.checkLink(i.link || ''), deadline: i.deadline || '' };
+    out.booking = d.booking;
+    out.bookingInfo = { provider: trim(i.provider), contact: trim(i.contact), deadline: i.deadline || '' };
   }
-  if (M.hasCost(out)) out.cost = type === 'transport' ? null : cost(d.$cost, '');
+  if (M.hasCost(out)) out.cost = type === 'transport' && d.$fare !== 'whole' ? null : cost(d.$cost, '');
   return out;
 }
 function saveItem() {
@@ -739,7 +738,7 @@ function convertModule(id) {
     else {
       b = M.newItem(type, p, f.day.id); b.id = original.id; b.notes = original.notes;
       if (type !== 'transport') b[type === 'stay' ? 'place' : 'name'] = M.title(original);
-      for (const k of ['schedule', 'cost', 'booking', 'reservation', 'bookingInfo', 'location']) if (Object.hasOwn(b, k) && Object.hasOwn(original, k)) b[k] = M.clone(original[k]);
+      for (const k of ['schedule', 'cost', 'booking', 'bookingInfo', 'location']) if (Object.hasOwn(b, k) && Object.hasOwn(original, k)) b[k] = M.clone(original[k]);
       if (original.type === 'transport' && type !== 'transport') {
         const cs = M.costs(original), byCur = {}; for (const c of cs) byCur[c.currency] = (byCur[c.currency] || 0) + M.costTotal(c);
         const curs = Object.keys(byCur);

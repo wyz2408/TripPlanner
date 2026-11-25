@@ -39,6 +39,7 @@ public sealed class FormEditor : Grid, IDisposable
         Build();
         model.Sections.CollectionChanged += OnSectionsChanged;
         model.PropertyChanged += OnModelChanged;
+        model.ChildRequested += ShowChild;
         model.ScrollToTopRequested += OnScrollToTop;
     }
 
@@ -49,8 +50,27 @@ public sealed class FormEditor : Grid, IDisposable
         disposed = true;
         model.Sections.CollectionChanged -= OnSectionsChanged;
         model.PropertyChanged -= OnModelChanged;
+        model.ChildRequested -= ShowChild;
         model.ScrollToTopRequested -= OnScrollToTop;
         ReleaseEditors();
+    }
+
+    void ShowChild(FormViewModel child)
+    {
+        var editor = new FormEditor(child) { Width = Math.Min(380, Width), MaxHeight = Math.Max(120, MaxHeight - 100) };
+        var content = new StackPanel { Spacing = 12 };
+        content.Children.Add(Heading(child.Title));
+        content.Children.Add(editor);
+        var flyout = new Flyout { Content = content, ShouldConstrainToRootBounds = true };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = new Button { Content = "取消" };
+        cancel.Click += (_, _) => flyout.Hide();
+        actions.Children.Add(cancel);
+        actions.Children.Add(new Button { Content = child.SubmitLabel, Command = child.SaveCommand });
+        content.Children.Add(actions);
+        child.Saved += flyout.Hide;
+        flyout.Closed += (_, _) => { child.Saved -= flyout.Hide; editor.Dispose(); };
+        flyout.ShowAt(buttons.Values.FirstOrDefault(b => Equals(b.Content, child.Title)) as FrameworkElement ?? this);
     }
 
     void OnSectionsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => QueueBuild();
@@ -119,7 +139,7 @@ public sealed class FormEditor : Grid, IDisposable
                 var desired = new List<UIElement>();
                 if (section.Title != "") desired.Add(group.Children[0]);
                 var fields = section.Fields.ToList();
-                var remembered = fields.FirstOrDefault(f => f.Label == "已用住宿地点");
+                var remembered = fields.FirstOrDefault(f => f.Label is "已用住宿地点" or "常用平台");
                 fields.RemoveAll(f => f == remembered);
                 var fieldOccurrences = new Dictionary<string, int>();
                 Grid? inlineRow = null;
@@ -158,7 +178,7 @@ public sealed class FormEditor : Grid, IDisposable
                         string key = groupKey + "/" + identity + "#" + fieldOccurrence;
                         usedEditors.Add(key);
                         if (!editors.TryGetValue(key, out var editor))
-                            editors.Add(key, editor = Editor(field, field.Label == "住宿地点" ? remembered : null, section.CompactRow));
+                            editors.Add(key, editor = Editor(field, field.Label is "住宿地点" or "预订平台 / 商家" ? remembered : null, section.CompactRow));
                         else editor.Update(field);
                         int column = controls.Count;
                         row.ColumnDefinitions[column].Width = new GridLength(field.RowGroup != "" && field.Label.EndsWith("行程日") ? 1.6 : 1, GridUnitType.Star);
@@ -249,6 +269,7 @@ public sealed class FormEditor : Grid, IDisposable
         if (field.Kind == "Check")
         {
             var check = new CheckBox { MinWidth = 32, VerticalAlignment = VerticalAlignment.Center };
+            if (field.Label == "跨天行程") check.Content = "结束日期跨天时勾选此项";
             check.SetBinding(CheckBox.IsCheckedProperty, Bind(field, nameof(field.Flag))); control = check;
         }
         else if (field.Kind == "Choice")
@@ -312,7 +333,7 @@ public sealed class FormEditor : Grid, IDisposable
                 option.Click += (_, _) => { field.Value = choice.Key; if (control is TextBox input) input.Text = field.Value; };
                 menu.Items.Add(option);
             }
-            var recall = new Button { Content = "已用地点", Flyout = menu, Height = 40, Padding = new Thickness(10, 0, 10, 0), IsEnabled = menu.Items.Count > 0 };
+            var recall = new Button { Content = remembered.Label == "常用平台" ? "常用平台" : "已用地点", Flyout = menu, Height = 40, Padding = new Thickness(10, 0, 10, 0), IsEnabled = menu.Items.Count > 0 };
             Grid.SetColumn(recall, 1); line.Children.Add(recall); container.Children.Add(line);
         }
         else container.Children.Add(control);

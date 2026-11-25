@@ -24,7 +24,7 @@ public sealed class BudgetChart : Canvas
     static void Changed(DependencyObject o, DependencyPropertyChangedEventArgs e) { var chart = (BudgetChart)o; if (e.OldValue is INotifyCollectionChanged old) old.CollectionChanged -= chart.Changed; if (e.NewValue is INotifyCollectionChanged next) next.CollectionChanged += chart.Changed; chart.QueueDraw(); }
     void Changed(object? sender, NotifyCollectionChangedEventArgs e) => QueueDraw();
 
-    const double MessageHeight = 180, Ring = 25, LegendRow = 32;
+    const double MessageHeight = 180, Ring = 25, LegendRow = 40;
     bool pendingDraw;
     (ElementTheme Theme, string Mode)? builtFor;
     BudgetGroup[] builtRows = [];
@@ -127,14 +127,14 @@ public sealed class BudgetChart : Canvas
         {
             var r = rows[i]; int index = i;
             var dot = new Ellipse { Width = 8, Height = 8, Fill = Color(r.Color) }; Children.Add(dot);
-            var name = Label(r.Label);
-            var value = Label($"RMB {r.Total:N2}"); value.Width = 160; value.TextAlignment = TextAlignment.Right;
-            var hit = new Rectangle { Height = LegendRow, Fill = Clear }; AttachHover(hit, r); Children.Add(hit);
+            var name = new TextBlock { Text = r.Label, IsHitTestVisible = false }; Children.Add(name);
+            var value = new TextBlock { Text = r.Renminbi, IsHitTestVisible = false }; Children.Add(value); value.Width = 160; value.TextAlignment = TextAlignment.Right;
+            var hit = new Rectangle { Height = LegendRow, Fill = Clear }; if (r.MixedCurrencies.Length > 0) AttachHover(hit, r); Children.Add(hit);
             legend.Add([dot, name, value]);
             placers.Add((w, _) =>
             {
                 double y = Top() + index * LegendRow;
-                SetLeft(dot, 8); SetTop(dot, y + 12); SetLeft(name, 24); SetTop(name, y + 6); SetLeft(value, w - 168); SetTop(value, y + 6);
+                SetLeft(dot, 8); SetTop(dot, y + 16); SetLeft(name, 24); SetTop(name, y + 10); SetLeft(value, w - 168); SetTop(value, y + 10);
                 hit.Width = Math.Max(1, w); SetTop(hit, y);
             });
         }

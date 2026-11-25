@@ -176,13 +176,17 @@ public sealed partial class MainWindow : Window
     public void UpdateTitleBar() { surfacesTheme = Root.ActualTheme; RefreshThemeSurfaces(Root); foreach (var row in ViewModel.Items) if (Modules.ContainerFromItem(row) is FrameworkElement container && Descendant<Grid>(container) is Grid grid) SizeModule(grid);  if (!AppWindowTitleBar.IsCustomizationSupported()) return; AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall; AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonForegroundColor = Root.ActualTheme == ElementTheme.Dark ? Colors.White : Colors.Black; }
     async void OnAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action }) { if (action == "pdf" && ViewModel.Project != null) { OpenUtility(new PdfPage(ViewModel.Project.Copy(), ViewModel.Day?.S("id") ?? "", CloseUtility)); return; } if (action is "new" or "open") CloseUtility(); await ViewModel.Execute(action); } }
     int utilityRevision;
-    public void OpenUtility(UIElement page) { utilityRevision++; if (UtilityHost.Content is IDisposable old) old.Dispose(); UtilityHost.Content = page; UtilityHost.Visibility = Visibility.Visible; EditorHost.Visibility = Visibility.Collapsed; Motion.Enter(page); }
+    public void OpenUtility(UIElement page) { utilityRevision++; if (UtilityHost.Content is IDisposable old) old.Dispose(); UtilityHost.Content = page; UtilityHost.Visibility = Visibility.Visible; EditorHost.Visibility = Visibility.Collapsed; Motion.Enter(page); tutorialGuide?.PreviewChanged(page is PdfPage); }
     public async void CloseUtility()
     {
         if (UtilityHost.Content == null) return;
         int revision = ++utilityRevision;
         if (UtilityHost.Content is UIElement page) await Motion.Exit(page);
         if (revision != utilityRevision) return;
+        if (UtilityHost.Content is PdfPage pdf && tutorialGuide is { Step: TutorialGuide.LastStep } guide)
+        {
+            pdf.RemoveGuide(guide); Root.Children.Add(guide); guide.PreviewChanged(false);
+        }
         if (UtilityHost.Content is IDisposable disposable) disposable.Dispose();
         UtilityHost.Content = null; UtilityHost.Visibility = Visibility.Collapsed; EditorHost.Visibility = Visibility.Visible; RefreshThemeSurfacesIfChanged(); Motion.Fade(EditorHost);
     }
@@ -240,11 +244,15 @@ public sealed partial class MainWindow : Window
         tutorialGuide.Visibility = Visibility.Collapsed;
         if (tutorialSpotlight != null) tutorialSpotlight.Visibility = Visibility.Collapsed;
         string title = dialog.Title is TextBlock heading ? heading.Text : dialog.Title?.ToString() ?? "";
-        string help = title.Contains("项目") ? "填写项目名称；其他规划选项可以先保持默认。完成后点击右下角“保存”。"
-            : title.Contains("行程日") ? "选择出行日期并填写当天城市，然后点击“保存”。"
-            : dialog.Content is FormEditor ? "先填写名称，再按需要选择时间、金额和备注，最后点击“保存”。"
-            : "选择一种模块类型，即可进入对应的编辑表单。";
-        tutorialDialogTip = new TeachingTip { Title = "操作引导 · 当前表单", Subtitle = help, Target = dialog.Part("BackgroundElement") ?? dialog.Part("Container"), PreferredPlacement = TeachingTipPlacementMode.Right, IsLightDismissEnabled = false, ShouldConstrainToRootBounds = true, MaxWidth = 300 };
+        var (tipTitle, help) = tutorialGuide.Step switch
+        {
+            0 => ("给旅行起个名字", "在「项目名称」里写下目的地或旅行名称，然后点击「保存」。"),
+            1 => ("这一天在哪里？", "选择日期，填写当天城市，然后点击「保存」。"),
+            4 => ("启用预算", "在「规划选项」中打开「启用预算」，保存后点击「预算」标签。"),
+            _ when dialog.Content is not FormEditor => ("选一种安排", "例如，游览景点选「景点与活动」，乘车选「交通」。"),
+            _ => (title, "先填这项安排的主要信息。时间、金额和备注可以稍后再补，填好后点击「保存」。")
+        };
+        tutorialDialogTip = new TeachingTip { Title = tipTitle, Subtitle = help, Target = dialog.Part("BackgroundElement") ?? dialog.Part("Container"), PreferredPlacement = TeachingTipPlacementMode.Right, IsLightDismissEnabled = false, ShouldConstrainToRootBounds = true, MaxWidth = 300 };
         Root.Children.Add(tutorialDialogTip); tutorialDialogTip.IsOpen = true;
     }
     internal void TutorialDialogClosed(PlannerDialog dialog)
@@ -291,7 +299,7 @@ public sealed partial class MainWindow : Window
         if (tutorialGuide == null || tutorialSpotlight == null) return;
         if (tutorialDialog != null) return;
         // Saving rebuilds module cards, so a grip found earlier can be gone; look again (bounded by gripRetries).
-        if (tutorialGuide.Step == TutorialGuide.FirstTourStep && !(tutorialTarget is { } grip && OnScreen(grip)) && gripRetries < 20) { HighlightTutorial(TutorialGuide.FirstTourStep); return; }
+        if (tutorialGuide.Step == TutorialGuide.FirstTourStep && !(tutorialTarget is DragGrip grip && IsGuidedGrip(grip)) && gripRetries < 20) { HighlightTutorial(TutorialGuide.FirstTourStep); return; }
         var button = tutorialTarget;
         if (button == null) { if (tutorialSpotlight.Visibility == Visibility.Collapsed) return; tutorialSpotlight.Visibility = Visibility.Collapsed; tutorialGuide.HorizontalAlignment = HorizontalAlignment.Center; tutorialGuide.VerticalAlignment = VerticalAlignment.Center; tutorialGuide.Margin = new Thickness(20); return; }
         if (!(button.IsLoaded || OnScreen(button)) || button.ActualWidth <= 0) return;
@@ -304,9 +312,16 @@ public sealed partial class MainWindow : Window
         double cardHeight = tutorialGuide.ActualHeight > 0 ? tutorialGuide.ActualHeight : 260;
         double left = rect.Right + 20;
         double top = rect.Top;
-        if (left + cardWidth > Root.ActualWidth - 16) { left = rect.Right - cardWidth; top = rect.Bottom + 20; }
+        if (left + cardWidth > Root.ActualWidth - 16) { if (rect.Left >= cardWidth + 36) left = rect.Left - cardWidth - 20;
+            else { left = rect.Right - cardWidth; top = rect.Bottom + cardHeight + 36 <= Root.ActualHeight ? rect.Bottom + 20 : rect.Top - cardHeight - 20; } }
         left = Math.Clamp(left, 16, Math.Max(16, Root.ActualWidth - cardWidth - 16));
         top = Math.Clamp(top, 16, Math.Max(16, Root.ActualHeight - cardHeight - 16));
+        if (tutorialGuide.Step == TutorialGuide.LastStep)
+        {
+            tutorialSpotlight.Width = Root.ActualWidth; tutorialSpotlight.Height = Root.ActualHeight;
+            tutorialSpotlight.Visibility = Visibility.Collapsed;
+            return;
+        }
         var margin = new Thickness(left, top, 0, 0);
         if (rect == lastTutorialRect && tutorialGuide.Margin == margin && tutorialSpotlight.Width == Root.ActualWidth && tutorialSpotlight.Height == Root.ActualHeight) return;
         lastTutorialRect = rect;
@@ -319,6 +334,13 @@ public sealed partial class MainWindow : Window
     static bool OnScreen(FrameworkElement element) => element.ActualWidth > 0 && element.XamlRoot != null && VisualTreeHelper.GetParent(element) != null;
     bool tutorialBlocking;
     int gripRetries;
+    string? requestedGripId;
+    bool IsGuidedGrip(DragGrip grip) => OnScreen(grip) && grip.DataContext is ItemRow row && row.Id == tutorialGuide?.NewItemId;
+    void OnGuideGripLoaded(object sender, RoutedEventArgs args)
+    {
+        if (tutorialGuide?.Step == TutorialGuide.FirstTourStep && sender is DragGrip grip && IsGuidedGrip(grip))
+            HighlightTutorial(TutorialGuide.FirstTourStep);
+    }
     void HighlightTutorial(int step)
     {
         if (tutorialTarget != null)
@@ -332,11 +354,22 @@ public sealed partial class MainWindow : Window
         tutorialTarget = step switch
         {
             0 => TutorialNewProject, 1 => TutorialAddDay, 2 => TutorialAddItem,
-            3 => (Control?)Descendant<DragGrip>(Modules, OnScreen), // cards also hold a zero-width grip for the hidden layout
-            4 => BudgetTab.Visibility == Visibility.Visible ? BudgetTab : BookingsTab,
+            3 => (Control?)Descendant<DragGrip>(Modules, IsGuidedGrip), // cards also hold a zero-width grip for the hidden layout
+            4 => BudgetTab.Visibility == Visibility.Visible ? BudgetTab : ProjectSettingsButton,
             5 => TutorialExport,
+            6 => (UtilityHost.Content as PdfPage)?.SaveButton,
             _ => null
         };
+        if (step == 6 && UtilityHost.Content is PdfPage pdf && tutorialGuide != null && Root.Children.Contains(tutorialGuide))
+        {
+            Root.Children.Remove(tutorialGuide); pdf.PlaceGuide(tutorialGuide);
+        }
+        if (step != 3) requestedGripId = null;
+        if (step == 3 && tutorialTarget == null && ViewModel.Items.FirstOrDefault(r => r.Id == tutorialGuide?.NewItemId) is { } row && requestedGripId != row.Id)
+        {
+            requestedGripId = row.Id;
+            DispatcherQueue.TryEnqueue(() => { if (tutorialGuide?.Step == 3 && ViewModel.Items.Contains(row)) Modules.ScrollIntoView(row); });
+        }
         // The module just saved may not have its card yet; look for its drag grip again after layout.
         if (step == TutorialGuide.FirstTourStep && tutorialTarget == null && tutorialGuide != null && gripRetries++ < 20)
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { if (tutorialGuide?.Step == TutorialGuide.FirstTourStep && tutorialTarget == null) HighlightTutorial(step); });
@@ -380,13 +413,17 @@ public sealed partial class MainWindow : Window
         {
             StopTutorialTracking();
             if (tutorialSpotlight != null) { Root.Children.Remove(tutorialSpotlight); tutorialSpotlight = null; }
-            if (tutorialGuide != null) { Root.Children.Remove(tutorialGuide); tutorialGuide.Dispose(); tutorialGuide = null; }
+            if (tutorialGuide != null)
+            {
+                if (UtilityHost.Content is PdfPage pdf) pdf.RemoveGuide(tutorialGuide);
+                Root.Children.Remove(tutorialGuide); tutorialGuide.Dispose(); tutorialGuide = null;
+            }
             HighlightTutorial(-1);
             if (!completed) { finished(); return; }
             // Close with the same full-window card the tutorial opened with.
-            var summary = TutorialWelcome.Finish(() => { RemoveWelcome(); finished(); });
-            tutorialWelcome = summary;
-            Grid.SetRowSpan(summary, 2); Root.Children.Add(summary);
+            CloseUtility();
+            ViewModel.View = "itinerary";
+            finished();
         }, HighlightTutorial);
         tutorialGuide = guide;
         Grid.SetRowSpan(guide, 2);
@@ -403,7 +440,7 @@ public sealed partial class MainWindow : Window
     async void OnBookingAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action, DataContext: BookingRow row }) await ViewModel.Execute(action + "|" + row.Id); }
     async void OnProject(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ProjectLink row }) { CloseUtility(); await ViewModel.Execute("project|" + row.Id); } }
     void Menu(FrameworkElement target, IEnumerable<(string Label, string Action)> actions, Windows.Foundation.Point? position = null) { var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true }; foreach (var (label, command) in actions) { var item = new MenuFlyoutItem { Text = label }; item.Click += async (_, _) => await ViewModel.Execute(command); flyout.Items.Add(item); } if (position is { } point) flyout.ShowAt(target, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point }); else flyout.ShowAt(target); }
-    static IEnumerable<(string Label, string Action)> ModuleActions(string id) => new[] { ("复制", "item-copy"), ("转换类型", "convert"), ("移动到其他日期", "item-move"), ("删除", "item-delete") }.Select(x => (x.Item1, x.Item2 + "|" + id));
+    static IEnumerable<(string Label, string Action)> ModuleActions(string id) => new[] { ("复制", "item-copy"), ("移动到其他日期", "item-move"), ("删除", "item-delete") }.Select(x => (x.Item1, x.Item2 + "|" + id));
     void OnItemMenu(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ItemRow row } target) Menu(target, ModuleActions(row.Id)); }
 
     void OnProjectMenu(object sender, RightTappedRoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ProjectLink row } target) { e.Handled = true; Menu(target, new[] { ("打开", "project"), ("复制项目", "project-copy"), ("另存为", "project-save-as"), ("删除项目", "project-delete") }.Select(x => (x.Item1, x.Item2 + "|" + row.Id))); } }

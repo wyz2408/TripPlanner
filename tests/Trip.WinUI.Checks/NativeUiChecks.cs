@@ -19,6 +19,58 @@ namespace Trip.WinUI.Checks;
 // This mode is compiled only in Debug; it never loads the normal user's workspace.
 public static class NativeUiChecks
 {
+    public static async Task RunBudgetRevision(string output)
+    {
+        var results = new List<string>();
+        try
+        {
+            var root = App.Main.RootElement; var vm = App.Main.ViewModel;
+            vm.View = "budget"; await Task.Delay(300);
+            await vm.Execute("budget-settings");
+            PlannerDialog? dialog = null;
+            for (int i = 0; i < 40 && dialog == null; i++) { await Task.Delay(50); dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Select(p => Find<PlannerDialog>(p.Child)).FirstOrDefault(d => d != null && Find<FormEditor>(d) != null); }
+            var form = Find<FormEditor>(dialog ?? throw new Exception("预算设置未打开"))!.Model;
+            if (!form.Sections.Select(s => s.Title).SequenceEqual((vm.Project!.Features().B("multiCurrency") ? new[] { "预算及汇率", "自定义货币" } : new[] { "预算及汇率" }))) throw new Exception("独立预算设置分区不正确");
+            if (vm.Project!.Features().B("multiCurrency"))
+            {
+                var action = form.Sections.SelectMany(s => s.Actions).Single(a => a.Label == "添加货币");
+                action.Command.Execute(null);
+                FormEditor? child = null;
+                for (int i = 0; i < 40 && child == null; i++)
+                {
+                    await Task.Delay(50);
+                    child = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
+                        .SelectMany(p => All<FormEditor>(p.Child)).FirstOrDefault(f => f.Model.Title == "添加货币");
+                }
+                if (child == null) throw new Exception("货币编辑窗口未显示");
+                var inputs = child.Model.Sections.SelectMany(s => s.Fields).ToArray();
+                inputs[0].Value = "测试币"; inputs[1].Value = "ZZZ"; inputs[2].Value = "1.2";
+                await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)child.Model.SaveCommand).ExecuteAsync(null);
+                await Task.Delay(200);
+                if (!form.Sections.SelectMany(s => s.Fields).Any(f => f.Label.StartsWith("1 测试币 ZZZ"))) throw new Exception("货币未写回预算设置");
+                results.Add("PASS 自定义货币小窗口打开、保存并返回预算设置");
+            }
+            form.Sections.SelectMany(s => s.Fields).First(f => f.Label.StartsWith("预算上限")).Value = "1234";
+            await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)form.SaveCommand).ExecuteAsync(null);
+            if (vm.Project!.Money().N("budget") != 1234) throw new Exception("预算上限未写回项目");
+            dialog.Hide(); await Task.Delay(250); results.Add("PASS 独立预算设置打开、修改并写回项目");
+            var page = new PdfPage(vm.Project!.Copy(), vm.Day!.S("id"), App.Main.CloseUtility); App.Main.OpenUtility(page);
+            await Task.Delay(300);
+            var type = All<ClickComboBox>(page).Single();
+            var each = All<CheckBox>(page).First(b => b.Content as string == "每天另起一页");
+            each.IsChecked = true;
+            foreach (var mode in new[] { "overview", "budget", "itinerary" })
+            {
+                type.SelectedValue = mode;
+                for (int i = 0; i < 100 && !page.IsReady; i++) await Task.Delay(100);
+                if (each.Visibility != (mode == "itinerary" ? Visibility.Visible : Visibility.Collapsed) || !page.IsReady || page.PreviewPageCount == 0)
+                    throw new Exception("分页选项或 PDF 预览错误：" + mode);
+            }
+            results.Add("PASS 三种 PDF 模式、分页开关及实际预览"); App.Main.CloseUtility();
+        }
+        catch (Exception e) { results.Add("FAIL " + e); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "budget-revision.txt"), results);
+    }
     public static async Task RunPdfHover(string output)
     {
         var results = new List<string>();
@@ -377,18 +429,49 @@ public static class NativeUiChecks
             Button GuideButton(string text) => All<Button>(guide).First(b => b.Content as string == text && b.Visibility == Visibility.Visible);
             Invoke(GuideButton("下一步")); Invoke(GuideButton("上一步"));
             if (guide.Step != TutorialGuide.FirstTourStep) throw new Exception("功能介绍无法返回上一步");
-            while (guide.Step < TutorialGuide.LastStep) { Invoke(GuideButton("下一步")); await Task.Delay(60); }
             Invoke(GuideButton("下一步"));
-            await Task.Delay(300);
-            var summary = All<TutorialWelcome>(root).FirstOrDefault() ?? throw new Exception("教程结束未显示总结界面");
-            if (summary.Background is not AcrylicBrush) throw new Exception("总结背景未使用模糊材质");
-            if (All<TutorialGuide>(root).Any() || All<TutorialSpotlight>(root).Any()) throw new Exception("总结界面出现后引导或遮罩未清理");
-            await Capture(root, output, "tutorial-done");
-            Invoke(All<Button>(summary).First(b => b.Content as string == "开始规划"));
+            await Task.Delay(150);
+            if (guide.Step != 4 || All<Button>(guide).Any(b => Equals(b.Content, "下一步") && b.Visibility == Visibility.Visible)) throw new Exception("预算步骤允许绕过");
+            var budgetTab = (Microsoft.UI.Xaml.Controls.Primitives.ToggleButton)root.FindName("BudgetTab");
+            ((IToggleProvider)FrameworkElementAutomationPeer.CreatePeerForElement(budgetTab).GetPattern(PatternInterface.Toggle)).Toggle();
+            await Task.Delay(200);
+            if (vm.View != "budget" || guide.Step != 5) throw new Exception("打开预算页未进入导出步骤");
+            ClickTarget("TutorialExport");
             await Task.Delay(400);
-            if (host.Content != null || All<TutorialWelcome>(root).Any()) throw new Exception("完成教程未返回行程");
+            if (host.Content is not PdfPage preview || !All<TutorialGuide>(preview).Contains(guide) || guide.Step != 6) throw new Exception("引导卡未进入 PDF 预览");
+            Invoke(GuideButton("完成教程"));
+            await Task.Delay(300);
+            if (vm.View != "itinerary" || host.Content != null || All<TutorialGuide>(root).Any())
+                throw new Exception("完成教程未返回每日行程");
             App.Main.CloseUtility(); await Task.Delay(250);
             await vm.OpenPath(Path.Combine(output, "sample.trip"));
+            // Use an existing day with multiple modules, where the first visible handle is not the new one.
+            App.Main.ShowTutorial(() => { });
+            await Task.Delay(250);
+            Invoke(All<Button>(All<TutorialWelcome>(root).Single()).Single(b => Equals(b.Content, "开始教程")));
+            await Task.Delay(350);
+            var again = All<TutorialGuide>(root).Single();
+            Invoke(All<Button>(again).Single(b => Equals(b.Content, "使用当前项目")));
+            await Task.Delay(80);
+            Invoke(All<Button>(again).Single(b => Equals(b.Content, "使用当前行程日")));
+            await Task.Delay(150);
+            var oldIds = vm.Items.Select(r => r.Id).ToHashSet();
+            await vm.Execute("item-copy|" + vm.Items.Last().Id);
+            await Task.Delay(450);
+            var added = vm.Items.Single(row => !oldIds.Contains(row.Id));
+            var grip = All<DragGrip>(root).First(g => g.DataContext is ItemRow r && r.Id == added.Id && g.ActualWidth > 0);
+            var spot = All<TutorialSpotlight>(root).Single();
+            var ring = spot.Children.OfType<Border>().Single();
+            var at = grip.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+            var marked = ring.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+            if (again.NewItemId != added.Id || Math.Abs(at.X - marked.X) > 2 || Math.Abs(at.Y - marked.Y) > 2)
+                throw new Exception("聚光框未对齐刚添加模块的拖动把手");
+            var guideAt = again.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point());
+            if (new Windows.Foundation.Rect(guideAt.X, guideAt.Y, again.ActualWidth, again.ActualHeight)
+                .Contains(new Windows.Foundation.Point(at.X + grip.ActualWidth / 2, at.Y + grip.ActualHeight / 2)))
+                throw new Exception("教程卡遮挡了拖动把手");
+            var skip = All<HyperlinkButton>(again).Single(b => Equals(b.Content, "跳过教程"));
+            ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(skip).GetPattern(PatternInterface.Invoke)).Invoke();
             var firstRunPath = Path.Combine(output, "first-run-" + Guid.NewGuid().ToString("N"));
             var firstRunStore = new WorkspaceStore(firstRunPath, Path.Combine(firstRunPath, "projects"));
             var firstRunWindow = new MainWindow(new MainViewModel(firstRunStore, new Dialogs()));
@@ -465,11 +548,11 @@ public static class NativeUiChecks
                     await Select("时间安排", "none");
                     if (All<TimeInput>(editor).Any()) throw new Exception("未安排残留时间控件");
                     await Select("计价方式", "total");
-                    if (All<TextBlock>(editor).Any(t => t.Text == "计价人数（1–100）")) throw new Exception("合计残留人数输入");
+                    if (All<TextBlock>(editor).Any(t => t.Text == "计价人数")) throw new Exception("合计残留人数输入");
                     await Select("计价方式", "person");
                     if (!All<ClickComboBox>(editor).Contains(originalCostChoice)) throw new Exception("切换计价方式重建了选择框");
                     if (All<TimeInput>(editor).Any()) throw new Exception("切换计价意外恢复时间控件");
-                    if (!All<TextBlock>(editor).Any(t => t.Text == "计价人数（1–100）")) throw new Exception("每人计价缺少人数输入");
+                    if (!All<TextBlock>(editor).Any(t => t.Text == "计价人数")) throw new Exception("每人计价缺少人数输入");
                     if (kind != "checklist")
                     {
                         var sectionList = form.Sections.ToList();
@@ -533,7 +616,7 @@ public static class NativeUiChecks
                 try
                 {
                     await Task.Delay(180);
-                    var remove = All<Button>(projectEditor).First(b => b.Content as string == "移除此人");
+                    var remove = All<Button>(projectEditor).First(b => b.Content as string == "移除同行人");
                     if (VisualTreeHelper.GetParent(remove) is not Grid row || !All<TextBox>(row).Any()) throw new Exception("移除按钮与姓名不在同一排");
                     var nameBox = All<TextBox>(row).First();
                     double nameY = nameBox.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0, nameBox.ActualHeight / 2)).Y;
@@ -762,7 +845,7 @@ public static class NativeUiChecks
 
             var more = (DropDownButton)root.FindName("MoreActions");
             var tags = ((MenuFlyout)more.Flyout).Items.OfType<MenuFlyoutItem>().Select(i => i.Tag as string).ToList();
-            if (!tags.SequenceEqual(["history", "ics", "export-trip", "export-package"])) throw new Exception("更多菜单缺少版本历史、日历或两种导出：" + string.Join(",", tags));
+            if (!tags.SequenceEqual(["export-package", "export-trip", "ics", "history"])) throw new Exception("更多菜单缺少版本历史、日历或两种导出：" + string.Join(",", tags));
             results.Add("PASS 更多菜单包含版本历史、日历导出、.trip 与整合包导出");
 
             // Calendar export with untimed modules: prompt, then jump to and open the first one.
@@ -792,18 +875,18 @@ public static class NativeUiChecks
             if (!All<Button>(editor).Any(b => b.Content as string == "添加附件")) throw new Exception("缺少添加附件按钮");
             FieldOf("取消 / 付款截止").Value = "2026-13-01"; if (FieldOf("取消 / 付款截止").Error == "") throw new Exception("截止日期未校验");
             FieldOf("取消 / 付款截止").Value = "2026-11-01";
-            FieldOf("确认号 / 订单号").Value = "HZ-88310"; FieldOf("预订平台 / 商家").Value = "携程"; FieldOf("预订链接").Value = "example.com/order";
+            FieldOf("联系方式").Value = "HZ-88310"; FieldOf("预订平台 / 商家").Value = "携程";
             await Capture(editor, output, "features-booking-form");
             await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)form.SaveCommand).ExecuteAsync(null);
             if (form.Error != "") throw new Exception("保存预订信息失败：" + form.Error);
             dialog.Hide(); await Task.Delay(300);
             var row = vm.Items.First(r => r.Id == booked.Item.S("id"));
-            if (!row.Facts.Any(f => f.Label == "预订" && f.Text.Contains("确认号 HZ-88310"))) throw new Exception("模块卡片未显示预订信息");
+            if (!row.Facts.Any(f => f.Label == "预订" && f.Text.Contains("携程"))) throw new Exception("模块卡片未显示预订信息");
             vm.View = "bookings"; await Task.Delay(200);
             if (!vm.Bookings.Any(b => b.Id == booked.Item.S("id") && b.Details.Contains("携程"))) throw new Exception("预订列表未显示预订信息");
             await Capture(root, output, "features-bookings");
-            if (vm.Search("hz-88310").FirstOrDefault()?.ItemId != booked.Item.S("id")) throw new Exception("确认号无法搜索");
-            vm.View = "itinerary"; results.Add("PASS 预订信息编辑、校验、卡片与预订列表显示、确认号搜索");
+            if (vm.Search("hz-88310").FirstOrDefault()?.ItemId != booked.Item.S("id")) throw new Exception("联系方式无法搜索");
+            vm.View = "itinerary"; results.Add("PASS 预订信息编辑、校验、卡片与预订列表显示、联系方式搜索");
 
             // History: delete a module, then restore the version opened at start.
             var victim = vm.Items[0].Id;
@@ -832,7 +915,7 @@ public static class NativeUiChecks
             var store = vm.Store;
             await store.Local.SaveAttachments(vm.Project!.S("id"), bookedId, [await store.Local.Import(vm.Project!.S("id"), attachmentSource)]);
             var tripFile = Path.Combine(exportDir, "plain.trip"); await WorkspaceStore.AtomicWrite(tripFile, Contract.Write(vm.Project!));
-            if (!Contract.Write(Contract.Read(File.ReadAllText(tripFile))).Contains("\"version\": 5")) throw new Exception(".trip 导出格式错误");
+            if (!Contract.Write(Contract.Read(File.ReadAllText(tripFile))).Contains("\"version\": 6")) throw new Exception(".trip 导出格式错误");
             var packFile = Path.Combine(exportDir, "bundle.trippack"); await TripPackage.Export(vm.Project!, store.Local, packFile);
             int before = vm.Projects.Count; await vm.OpenPath(packFile); await Task.Delay(300);
             if (vm.Projects.Count != before + 1 || !vm.Notice.Contains("1 个附件") || !vm.Notice.Contains("副本")) throw new Exception("整合包导入失败：" + vm.Notice);

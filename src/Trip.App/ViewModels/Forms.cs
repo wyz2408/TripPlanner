@@ -9,7 +9,7 @@ using Trip.Storage;
 
 namespace Trip.App.ViewModels;
 
-public record Choice(string Key, string Label);
+public record Choice(string Key, string Label, bool GroupStart = false);
 public sealed class Field : ObservableObject
 {
     string value = ""; bool flag; readonly Action<string>? write; readonly Action<bool>? toggle;
@@ -49,6 +49,8 @@ public sealed class FormViewModel : ObservableObject
     string error = ""; public string Error { get => error; set => SetProperty(ref error, value); }
     public ICommand SaveCommand { get; }
     public event Action? Saved;
+    public event Action<FormViewModel>? ChildRequested;
+    public void OpenChild(FormViewModel child) => ChildRequested?.Invoke(child);
     public event Action? ScrollToTopRequested;
     public void RequestScrollToTop() => ScrollToTopRequested?.Invoke();
     public bool IsDirty { get; private set; }
@@ -64,7 +66,7 @@ public sealed class FormViewModel : ObservableObject
                     if (added.NewItems == null) return;
                     foreach (Field field in added.NewItems)
                     {
-                        if (field.Kind is "Choice" or "Toggle") field.CanChange = () =>
+                        if (field.Kind is "Choice" or "Toggle" or "Check") field.CanChange = () =>
                         {
                             var invalid = Sections.SelectMany(s => s.Fields).FirstOrDefault(f => f != field && f.Error != "");
                             if (invalid == null) { Error = ""; return true; }
@@ -87,6 +89,7 @@ public sealed class FormViewModel : ObservableObject
 // unless the module form is saved; imported files that are never saved are pruned later.
 public sealed class BookingDraft(IEnumerable<Attachment> attachments, Func<Task<Attachment?>> add, Action<Attachment> open)
 {
+    public IReadOnlyList<string> Platforms { get; init; } = [];
     public List<Attachment> Attachments { get; } = [.. attachments];
     public Func<Task<Attachment?>> Add { get; } = add;
     public Action<Attachment> Open { get; } = open;
@@ -94,26 +97,81 @@ public sealed class BookingDraft(IEnumerable<Attachment> attachments, Func<Task<
 public sealed record RateUpdater(Func<IReadOnlyList<string>, Task<RateQuote>> Fetch, string Last);
 public static class Forms
 {
+    static readonly Choice[] DefaultZones = [
+        new("Asia/Shanghai", "Beijing / 北京"), new("Asia/Singapore", "Singapore / 新加坡"), new("Asia/Tokyo", "Tokyo / 东京"),
+        new("Europe/London", "London / 伦敦", true), new("Europe/Paris", "Paris / 巴黎"),
+        new("America/Los_Angeles", "Los Angeles / 洛杉矶", true), new("America/New_York", "New York / 纽约"),
+        new("Pacific/Auckland", "Auckland / 奥克兰", true), new("UTC", "UTC / 协调世界时", true)
+    ];
     static List<Choice> Choices(IEnumerable<string> values) => values.Select(v => new Choice(v, v)).ToList();
     static List<Choice> Choices(IEnumerable<KeyValuePair<string, string>> values) => values.Select(v => new Choice(v.Key, v.Value)).ToList();
     static void Text(FormSection s, JsonObject o, string key, string label, int length = 200, string kind = "Text", string hint = "") => s.Fields.Add(new Field(label, o.S(key), v => o[key] = v, kind, hint: hint, maxLength: length));
     static void Number(FormSection s, JsonObject o, string key, string label, bool nullable = false) => s.Fields.Add(new Field(label, o[key]?.ToString() ?? "", v => { if (nullable && string.IsNullOrWhiteSpace(v)) { o[key] = null; return; } if (!decimal.TryParse(v, NumberStyles.Number, CultureInfo.InvariantCulture, out var n)) throw new InvalidDataException("请输入有效数字。"); o[key] = JsonValue.Create(n); }, "Number", hint: nullable ? "留空表示未设置" : ""));
     static void Select(FormSection s, JsonObject o, string key, string label, IReadOnlyList<Choice> choices, Action? changed = null) => s.Fields.Add(new Field(label, o.S(key), v => { o[key] = v; changed?.Invoke(); }, "Choice", choices));
     static void SelectNumber(FormSection s, JsonObject o, string key, string label, IReadOnlyList<Choice> choices) => s.Fields.Add(new Field(label, o[key]!.ToString(), v => o[key] = int.Parse(v), "Choice", choices));
-    public static FormViewModel Project(JsonObject draft, Func<JsonObject, Task> save, bool create, RateUpdater? rates = null)
+    public static FormViewModel Project(JsonObject draft, Func<JsonObject, Task> save, bool create, RateUpdater? rates = null, bool budgetOnly = false)
     {
-        FormViewModel form = null!; form = new(create ? "新建旅行项目" : "项目设置", () => save(draft));
+        FormViewModel form = null!; form = new(create ? "新建旅行项目" : budgetOnly ? "预算及汇率设置" : "项目设置", () => save(draft));
+        void CurrencyEditor(bool remove)
+        {
+            var money = draft.Money();
+            var custom = money.O("customCurrencies");
+            var input = new JsonObject();
+            var editor = new FormViewModel(remove ? "删除已添加的货币" : "添加货币", () =>
+            {
+                string code = input.S("code").Trim().ToUpperInvariant();
+                if (remove)
+                {
+                    Contract.Require(custom.ContainsKey(code), "请选择要删除的货币。");
+                    Contract.Require(code != money.S("currency") && !draft.Entries().Any(entry => Planner.Costs(entry.Item).Any(cost => cost.S("currency") == code)), "此货币仍是默认币种或已用于行程费用，请先修改相应设置。");
+                    custom.Remove(code);
+                    money.O("rates").Remove(code);
+                }
+                else
+                {
+                    string name = input.S("name").Trim();
+                    Contract.Require(System.Text.RegularExpressions.Regex.IsMatch(code, "^[A-Z]{3,8}$") && !Contract.CurrencyMap(draft).ContainsKey(code), "请输入未使用的 3–8 位字母货币代码。");
+                    Contract.Require(name.Length > 0 && custom.Count < 50, "请填写货币名称，最多可添加 50 种。");
+                    decimal rate = input["rate"] == null ? 0 : input.N("rate");
+                    Contract.Require(rate > 0 && rate <= 1000000000, "汇率必须大于 0 且不超过 1e9。");
+                    custom[code] = name;
+                    money.O("rates")[code] = rate;
+                }
+                Build();
+                return Task.CompletedTask;
+            });
+            var fields = editor.Section("");
+            if (remove)
+            {
+                Contract.Require(custom.Count > 0, "尚未添加自定义货币。");
+                var choices = custom.Select(x => new Choice(x.Key, $"{x.Value} · {x.Key}")).ToList();
+                input["code"] = choices[0].Key;
+                Select(fields, input, "code", "货币", choices);
+            }
+            else
+            {
+                Text(fields, input, "name", "中文货币名称");
+                Text(fields, input, "code", "货币代码", 8);
+                Number(fields, input, "rate", "汇率（1 单位外币兑人民币）");
+            }
+            form.OpenChild(editor);
+        }
         string rateStatus = rates == null || rates.Last == "" ? "尚未在线更新" : "上次更新：" + rates.Last;
         void Build()
         {
-            form.Sections.Clear(); var s = draft.Settings(); var m = draft.Money(); var basic = form.Section("基本信息"); Text(basic, draft, "name", "项目名称"); Text(basic, draft, "description", "简介", 500); SelectNumber(basic, s, "dayStart", "起始编号", [new("1", "Day 1"), new("0", "Day 0")]); Select(basic, s, "timeZone", "默认时区", Choices(Contract.Zones)); Text(basic, draft, "notes", "项目备注", 20000, "Multiline");
-            var people = draft.Settings().A("participants"); foreach (var person in people.Objects().ToList()) { var part = new FormSection { Title = people.IndexOf(person) == 0 ? "同行人员" : "", InlineActions = true }; form.Sections.Add(part); Text(part, person, "name", "姓名"); part.Actions.Add(new("移除此人", () => form.Run(() => { Contract.Require(people.Count > 1, "至少保留一位同行人员。"); people.Remove(person); Build(); }))); }
-            form.Section("").Actions.Add(new("增加一人", () => form.Run(() => { Contract.Require(people.Count < 100, "最多 100 人。"); people.Add(J.Obj(new { id = J.Id(), name = "" })); s.O("features")["multiPeople"] = true; Build(); })));
-            var features = form.Section("规划选项"); foreach (var (key, label) in new[] { ("multiCurrency", "多货币"), ("multiTimezone", "多时区"), ("multiPeople", "多人同行"), ("budget", "启用预算") }) features.Fields.Add(new Field(label, s.O("features").B(key), v => { s.O("features")[key] = v; Build(); }));
+            form.Sections.Clear(); var s = draft.Settings(); var m = draft.Money();
+            if (!budgetOnly)
+            {
+                var basic = form.Section("基本信息"); Text(basic, draft, "name", "项目名称"); Text(basic, draft, "description", "简介", 500); SelectNumber(basic, s, "dayStart", "行程日起始编号", [new("1", "Day 1"), new("0", "Day 0")]); Select(basic, s, "timeZone", "默认时区", DefaultZones); Text(basic, draft, "notes", "项目备注", 20000, "Multiline");
+                var people = draft.Settings().A("participants"); foreach (var person in people.Objects().ToList()) { var part = new FormSection { Title = people.IndexOf(person) == 0 ? "同行人员" : "", InlineActions = true }; form.Sections.Add(part); Text(part, person, "name", "姓名"); part.Actions.Add(new("移除同行人", () => form.Run(() => { Contract.Require(people.Count > 1, "至少保留一位同行人员。"); people.Remove(person); Build(); }))); }
+                form.Section("").Actions.Add(new("增加一人", () => form.Run(() => { Contract.Require(people.Count < 100, "最多 100 人。"); people.Add(J.Obj(new { id = J.Id(), name = "" })); s.O("features")["multiPeople"] = true; Build(); })));
+                var features = form.Section("规划选项"); foreach (var (key, label) in new[] { ("multiPeople", "多人同行"), ("budget", "启用预算"), ("multiCurrency", "多货币"), ("multiTimezone", "多时区") }) features.Fields.Add(new Field(label, s.O("features").B(key), v => { s.O("features")[key] = v; Build(); }));
+            }
             // Rows: budget alone, default currency beside the online-rate status, then the rates two per row.
             var money = form.Section("预算及汇率"); if (s.O("features").B("budget")) { Number(money, m, "budget", "预算上限（人民币）", true); money.Fields[^1].RowGroup = "budget"; }
             Select(money, m, "currency", "默认币种", Choices(Contract.CurrencyMap(draft))); money.Fields[^1].RowGroup = "currency";
-            var shown = Contract.CurrencyMap(draft).Where(x => x.Key != "CNY" && (s.O("features").B("multiCurrency") || m.O("rates").ContainsKey(x.Key) || draft.Entries().Any(e => Planner.Costs(e.Item).Any(c => c.S("currency") == x.Key)))).ToList();
+            if (!s.O("features").B("multiCurrency")) return;
+            var shown = Contract.CurrencyMap(draft).Where(x => x.Key != "CNY").ToList();
             if (rates != null && shown.Count > 0)
             {
                 var codes = shown.Select(x => x.Key).ToList();
@@ -123,7 +181,9 @@ public static class Forms
                     try
                     {
                         form.EnsureFields(); var quote = await rates.Fetch(codes);
-                        foreach (var (code, rate) in quote.Rates) m.O("rates")[code] = rate;
+                        var currencies = Contract.CurrencyMap(draft);
+                        foreach (var (code, rate) in quote.Rates)
+                            if (currencies.ContainsKey(code)) m.O("rates")[code] = rate;
                         rateStatus = $"{quote.Date} · {quote.Source}" + (quote.Missing.Length > 0 ? "；未找到 " + string.Join("、", quote.Missing) + "，请手动填写" : "");
                         form.Error = ""; Build();
                     }
@@ -131,7 +191,9 @@ public static class Forms
                 }));
             }
             foreach (var (code, name) in shown) { var rates = m.O("rates"); money.Fields.Add(new Field($"1 {name} {code} = 人民币", rates[code]?.ToString() ?? "", v => { if (string.IsNullOrWhiteSpace(v)) { rates.Remove(code); return; } if (!decimal.TryParse(v, NumberStyles.Number, CultureInfo.InvariantCulture, out var n) || n <= 0 || n > 1000000000) throw new InvalidDataException("汇率必须大于 0 且不超过 1e9。"); rates[code] = n; }, hint: "未使用币种可以留空")); }
-            string customCode = "", customName = ""; var add = form.Section("添加自定义币种"); add.Fields.Add(new Field("代码", customCode, v => customCode = v.Trim().ToUpperInvariant(), maxLength: 8)); add.Fields.Add(new Field("名称", customName, v => customName = v.Trim(), maxLength: 200)); add.Actions.Add(new("添加币种", () => form.Run(() => { Contract.Require(System.Text.RegularExpressions.Regex.IsMatch(customCode, "^[A-Z]{3,8}$") && !Contract.CurrencyMap(draft).ContainsKey(customCode) && customName.Length > 0 && m.O("customCurrencies").Count < 50, "请填写未使用的 3–8 位大写字母代码和名称，最多 50 种。"); m.O("customCurrencies")[customCode] = customName; Build(); })));
+            var custom = form.Section("自定义货币");
+            custom.Actions.Add(new("添加货币", () => form.Run(() => CurrencyEditor(false))));
+            custom.Actions.Add(new("删除已添加的货币", () => form.Run(() => CurrencyEditor(true))));
         }
         Build(); return form;
     }
@@ -142,35 +204,60 @@ public static class Forms
     public static FormViewModel Item(JsonObject p, JsonObject b, string initialDay, Func<JsonObject, string, Task> save, BookingDraft? booking = null)
     {
         var costDrafts = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
-        if (b.S("type") == "transport" && b["cost"] is JsonObject existingCost) { b.A("legs")[0]!["cost"] = existingCost.DeepClone(); b["cost"] = null; }
+        bool wholeFare = b.S("type") == "transport" && b["cost"] is JsonObject;
+        var hiddenFares = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
+        void ToggleFare(JsonObject owner, bool show)
+        {
+            if (!show && owner["cost"] is JsonObject fare) { hiddenFares[owner] = fare; owner["cost"] = null; }
+            if (show && hiddenFares.Remove(owner, out var savedFare)) owner["cost"] = savedFare;
+        }
         string dayId = initialDay; FormViewModel f = null!; f = new("编辑" + Contract.Types[b.S("type")], () => { Normalize(); return save(b, dayId); }); var days = p.A("days").Objects().Select(d => new Choice(d.S("id"), $"DAY {Planner.DayNumber(p, d)} · {d.S("date")} · {d.S("city")}")).ToList();
         void AddCost(FormSection cost, JsonObject owner)
         {
             if (!costDrafts.TryGetValue(owner, out var c))
                 costDrafts[owner] = c = owner["cost"] as JsonObject ?? J.Obj(new { amount = 0m, currency = p.Money().S("currency"), basis = "person", count = p.Settings().A("participants").Count });
-            cost.Fields.Add(new Field("金额", owner["cost"] == null ? "" : c["amount"]!.ToString(), value =>
+            cost.Fields.Add(new Field(!p.Features().B("multiCurrency") && c.S("currency") != p.Money().S("currency") ? $"金额（{c.S("currency")}）" : "金额", owner["cost"] == null ? "" : c["amount"]!.ToString(), value =>
             {
                 if (string.IsNullOrWhiteSpace(value)) { owner["cost"] = null; return; }
                 if (!decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) || amount < 0 || amount > 999999999) throw new InvalidDataException("金额须为 0–999999999 的数字。");
                 c["amount"] = amount; if (owner["cost"] == null) owner["cost"] = c;
             }, hint: "留空表示无金额"));
-            if (p.Features().B("multiCurrency") || c.S("currency") != p.Money().S("currency")) Select(cost, c, "currency", "币种", Choices(Contract.CurrencyMap(p)));
+            if (p.Features().B("multiCurrency")) Select(cost, c, "currency", "币种", Choices(Contract.CurrencyMap(p)));
             Select(cost, c, "basis", "计价方式", [new("person", "每人"), new("total", "合计")], () => { if (c.S("basis") == "total") c.Remove("count"); else c["count"] = p.Settings().A("participants").Count; Build(); });
-            if (c.S("basis") == "person") Number(cost, c, "count", "计价人数（1–100）");
+            if (c.S("basis") == "person") SelectNumber(cost, c, "count", "计价人数", Enumerable.Range(1, p.Settings().A("participants").Count).Select(n => new Choice(n.ToString(), $"{n} 人")).ToList());
         }
-        void Normalize() { if (b.S("type") == "transport") { dayId = b.A("legs")[0]!.O("departure").S("dayId"); foreach (var l in b.A("legs").Objects()) { if (new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode"))) l["service"] = ""; if (l.O("timing").S("mode") != "time") { l.O("departure")["time"] = ""; l.O("arrival")["time"] = ""; } } } if (!Contract.HasBooking(b)) { b.Remove("booking"); b.Remove("reservation"); b.Remove("bookingInfo"); } if (!Contract.HasCost(b)) b.Remove("cost"); }
+        void ChangeScheduleDay(string next)
+        {
+            var schedule = b.O("schedule");
+            if (schedule.S("mode") == "time" && schedule.I("endDayOffset") > 0)
+            {
+                int DateNumber(string id) => J.Date(p.A("days").Objects().First(d => d.S("id") == id).S("date")).DayNumber;
+                schedule["endDayOffset"] = Math.Max(0, DateNumber(dayId) + schedule.I("endDayOffset") - DateNumber(next));
+            }
+            dayId = next;
+        }
+        void Normalize() { if (b["stayPeriod"] is JsonObject period && b.S("action") == "入住") dayId = period.S("start"); if (b.S("type") == "transport") { dayId = b.A("legs")[0]!.O("departure").S("dayId"); foreach (var l in b.A("legs").Objects()) { if (new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode"))) l["service"] = ""; if (l.O("timing").S("mode") != "time") { l.O("departure")["time"] = ""; l.O("arrival")["time"] = ""; } } } if (!Contract.HasBooking(b)) { b.Remove("booking"); b.Remove("reservation"); b.Remove("bookingInfo"); } if (!Contract.HasCost(b)) b.Remove("cost"); }
         void Build()
         {
             f.Sections.Clear(); var type = b.S("type"); var s = f.Section(type == "transport" ? "" : Contract.Types[type]);
             if (type == "transport")
             {
-                var legs = b.A("legs"); foreach (var l in legs.Objects().ToList())
+                var legs = b.A("legs");
+                s.Fields.Add(new Field("交通费用", wholeFare ? "whole" : "legs", v =>
+                {
+                    bool next = v == "whole";
+                    if (wholeFare == next) return;
+                    wholeFare = next; ToggleFare(b, next);
+                    foreach (var leg in legs.Objects()) ToggleFare(leg, !next);
+                    Build();
+                }, "Choice", [new("legs", "按程填写"), new("whole", "全程总价")]));
+                foreach (var l in legs.Objects().ToList())
                 {
                     int index = legs.IndexOf(l); var part = f.Section($"第 {index + 1} 程"); Select(part, l, "mode", "交通方式", Choices(Contract.Modes), () => { if (new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode"))) l["service"] = ""; Build(); });
                     part.Fields[0].GroupHeading = "交通信息";
                     part.Fields.Add(new Field(l.S("mode") switch { "飞机" => "航班号 / 机型", "铁路" or "轮船" => "班次", "公交" or "地铁" => "线路", _ => "线路 / 航班 / 车次" }, l.S("service"), v => l["service"] = v, maxLength: 300) { ReadOnly = new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode")) });
                     Text(part, l, "from", "出发地点"); Text(part, l, "to", "到达地点"); Text(part, l, "seat", "舱位 / 车厢 / 座位", 300);
-                    var t = l.O("timing"); int timingIndex = part.Fields.Count; Select(part, t, "mode", "时间安排", [new("none", "未安排"), new("time", "具体时间"), new("duration", "时长"), new("period", "时间段")], () => { var mode = t.S("mode"); l["timing"] = mode == "duration" ? J.Obj(new { mode, minutes = 90 }) : mode == "period" ? J.Obj(new { mode, label = "上午" }) : J.Obj(new { mode }); if (mode != "time") { l.O("departure")["time"] = ""; l.O("arrival")["time"] = ""; } Build(); });
+                    var t = l.O("timing"); int timingIndex = part.Fields.Count; Select(part, t, "mode", "时间安排", [new("none", "未安排"), new("time", "具体时间"), new("duration", "时长"), new("period", "时间段")], () => { var mode = t.S("mode"); l["timing"] = mode == "duration" ? J.Obj(new { mode, minutes = 90 }) : mode == "period" ? J.Obj(new { mode, label = "" }) : J.Obj(new { mode }); if (mode != "time") { l.O("departure")["time"] = ""; l.O("arrival")["time"] = ""; } Build(); });
                     part.Fields[timingIndex].GroupHeading = "时间";
                     if (t.S("mode") == "duration")
                     {
@@ -189,14 +276,16 @@ public static class Forms
                         }
                         foreach (var field in part.Fields.Skip(first)) field.RowGroup = t.S("mode") == "time" ? key : "travelDays";
                     }
-                    int costIndex = part.Fields.Count;
-                    AddCost(part, l);
-                    part.Fields[costIndex].GroupHeading = "金额";
-                    if (index > 0) part.Actions.Add(new("此程上移", () => f.Run(() => { legs.Remove(l); legs.Insert(index - 1, l); Build(); })));
-                    if (index < legs.Count - 1) part.Actions.Add(new("此程下移", () => f.Run(() => { legs.Remove(l); legs.Insert(index + 1, l); Build(); })));
+                    if (!wholeFare)
+                    {
+                        int costIndex = part.Fields.Count;
+                        AddCost(part, l);
+                        part.Fields[costIndex].GroupHeading = "金额";
+                    }
                     if (legs.Count > 1) part.Actions.Add(new("删除此程", () => f.Run(() => { legs.Remove(l); costDrafts.Remove(l); Build(); f.RequestScrollToTop(); })));
                 }
                 f.Section("").Actions.Add(new("添加下一程", () => f.Run(() => { Contract.Require(legs.Count < 30, "最多 30 程。"); legs.Add(Planner.Leg(p, dayId, legs.Last()!.AsObject())); Build(); })));
+                if (wholeFare) AddCost(f.Section("全程总价"), b);
             }
             else
             {
@@ -204,23 +293,82 @@ public static class Forms
                 {
                     Text(s, b, "place", "住宿地点"); var places = p.Entries().Where(x => x.Item.S("type") == "stay" && string.CompareOrdinal(x.Day.S("date"), p.A("days").Objects().First(d => d.S("id") == dayId).S("date")) <= 0).Reverse().Select(x => x.Item.S("place")).Concat(p.Settings().A("stayPlaces").Select(x => x!.GetValue<string>())).Distinct().ToList();
                     if (places.Count > 0) s.Fields.Add(new Field("已用住宿地点", "", v => { b["place"] = v; Build(); }, "Choice", Choices(places)));
-                    Select(s, b, "action", "行动", Choices(["入住", "退房", "回酒店"]), () => { if (Contract.HasBooking(b)) { b["booking"] ??= "unknown"; b["reservation"] ??= ""; b["bookingInfo"] ??= BookingInfo.Empty(); if (!b.ContainsKey("cost")) b["cost"] = null; } else { b.Remove("booking"); b.Remove("reservation"); b.Remove("bookingInfo"); b.Remove("cost"); } Build(); });
+                    Select(s, b, "action", "住宿操作", Choices(["入住", "退房", "回酒店"]), () => { if (Contract.HasBooking(b)) { b["booking"] ??= "unknown"; b["bookingInfo"] ??= BookingInfo.Empty(); if (!b.ContainsKey("cost")) b["cost"] = null; } else { b.Remove("booking"); b.Remove("reservation"); b.Remove("bookingInfo"); b.Remove("cost"); b.Remove("stayPeriod"); } Build(); });
                 }
-                else { Text(s, b, "name", type == "meal" ? "餐厅 / 用餐安排" : type == "activity" ? "景点 / 活动名称" : "名称"); Text(s, b, "location", "地点", 500); }
+                else { Text(s, b, "name", type == "meal" ? "餐厅 / 用餐安排" : type == "activity" ? "景点 / 活动名称" : "名称"); Text(s, b, "location", type == "activity" ? "地址与地点" : "地点", 500); }
                 if (type == "checklist") { var checks = b.A("checks"); f.Section("清单事项"); foreach (var check in checks.Objects().ToList()) { var row = new FormSection { InlineActions = true, CompactRow = true }; f.Sections.Add(row); row.Fields.Add(new Field("已完成", check.B("done"), v => check["done"] = v) { Kind = "Check", RowGroup = "check" }); Text(row, check, "text", "事项"); row.Fields.Last().RowGroup = "check"; row.Actions.Add(new("删除事项", () => f.Run(() => { checks.Remove(check); Build(); }))); } f.Section("").Actions.Add(new("添加事项", () => f.Run(() => { Contract.Require(checks.Count < 1000, "最多 1000 项。"); checks.Add(J.Obj(new { text = "", done = false })); Build(); }))); }
-                var time = f.Section("时间"); time.Fields.Add(new Field("行程日", dayId, v => dayId = v, "Choice", days)); var schedule = b.O("schedule"); Select(time, schedule, "mode", "时间安排", [new("none", "未安排"), new("period", "时间段"), new("time", "具体时间")], () => { var mode = schedule.S("mode"); b["schedule"] = mode == "time" ? J.Obj(new { mode, start = "", end = "", endDayOffset = 0 }) : mode == "period" ? J.Obj(new { mode, label = "上午" }) : J.Obj(new { mode }); Build(); }); if (schedule.S("mode") == "period") Text(time, schedule, "label", "时间段"); if (schedule.S("mode") == "time") { Text(time, schedule, "start", "开始", 5, "Text", "HH:mm，可留空"); Text(time, schedule, "end", "结束", 5, "Text", "HH:mm，可留空"); SelectNumber(time, schedule, "endDayOffset", "结束日期", [new("0", "当天"), new("1", "次日"), new("2", "第 3 天")]); }
+                var time = f.Section("时间");
+                var schedule = b.O("schedule");
+                time.Fields.Add(new Field("行程日", dayId, v =>
+                {
+                    ChangeScheduleDay(v);
+                    if (b["stayPeriod"] is JsonObject stay) stay["start"] = v;
+                    Build();
+                }, "Choice", days));
+                Select(time, schedule, "mode", "时间安排", [new("none", "未安排"), new("period", "时间段"), new("time", "具体时间")], () =>
+                {
+                    var mode = schedule.S("mode");
+                    b["schedule"] = mode == "time" ? J.Obj(new { mode, start = "", end = "", endDayOffset = 0 }) : mode == "period" ? J.Obj(new { mode, label = "" }) : J.Obj(new { mode });
+                    Build();
+                });
+                if (schedule.S("mode") == "period") Text(time, schedule, "label", "时间段");
+                if (schedule.S("mode") == "time")
+                {
+                    Text(time, schedule, "start", "开始", 5, "Text", "HH:mm，可留空");
+                    Text(time, schedule, "end", "结束", 5, "Text", "HH:mm，可留空");
+                    var start = J.Date(p.A("days").Objects().First(d => d.S("id") == dayId).S("date"));
+                    var later = p.A("days").Objects().Select((d, i) => (Offset: J.Date(d.S("date")).DayNumber - start.DayNumber, days[i].Label))
+                        .Where(d => d.Offset > 0).Select(d => new Choice(d.Offset.ToString(), d.Label)).ToList();
+                    int offset = schedule.I("endDayOffset");
+                    time.Fields.Add(new Field("跨天行程", offset > 0, on =>
+                    {
+                        schedule["endDayOffset"] = on ? int.Parse(later[0].Key) : 0;
+                        Build();
+                    }) { Kind = "Check", RowGroup = "overnight", ReadOnly = later.Count == 0 && offset == 0 });
+                    if (offset > 0)
+                    {
+                        if (!later.Any(d => d.Key == offset.ToString()))
+                            later.Add(new(offset.ToString(), start.AddDays(offset).ToString("yyyy-MM-dd") + "（原结束日期）"));
+                        SelectNumber(time, schedule, "endDayOffset", "结束日期", later);
+                        time.Fields[^1].RowGroup = "overnight";
+                    }
+                }
             }
-            if (Contract.HasCost(b) && type != "transport") AddCost(f.Section("金额"), b);
+            if (Contract.HasCost(b) && type != "transport")
+            {
+                var money = f.Section("金额"); AddCost(money, b);
+                if (type == "stay")
+                {
+                    money.Fields.Add(new Field("住宿计价", b["stayPeriod"] == null ? "night" : "total", mode =>
+                    {
+                        if (mode == "night") b.Remove("stayPeriod");
+                        else b["stayPeriod"] = J.Obj(new { start = dayId, end = days.SkipWhile(d => d.Key != dayId).Skip(1).FirstOrDefault()?.Key ?? "" });
+                        Build();
+                    }, "Choice", [new("night", "每晚"), new("total", "入住期间总价")]));
+                    if (b["stayPeriod"] is JsonObject period)
+                    {
+                        Select(money, period, "start", "入住行程日", days, () =>
+                        {
+                            ChangeScheduleDay(period.S("start"));
+                            Build();
+                        });
+                        money.Fields[^1].RowGroup = "stayDates";
+                        Select(money, period, "end", "离店行程日", days);
+                        money.Fields[^1].RowGroup = "stayDates";
+                    }
+                }
+            }
             if (Contract.HasBooking(b))
             {
-                var book = f.Section("预订与预约"); Select(book, b, "booking", "预订状态", Choices(Contract.Bookings));
+                var book = f.Section("预订与预约"); Select(book, b, "booking", "预订状态", Choices(Contract.Bookings), Build);
+                if (b.S("booking") != "none")
+                {
                 var info = b["bookingInfo"] as JsonObject ?? (JsonObject)(b["bookingInfo"] = BookingInfo.Empty());
                 book.Fields.Add(new Field("预订平台 / 商家", info.S("provider"), v => info["provider"] = v.Trim(), hint: "如 携程、酒店官网", maxLength: 200));
-                book.Fields.Add(new Field("确认号 / 订单号", info.S("confirmation"), v => info["confirmation"] = v.Trim(), maxLength: 100));
+                if (booking != null)
+                    book.Fields.Add(new Field("常用平台", "", v => { info["provider"] = v; Build(); }, "Choice", Choices(booking.Platforms)));
                 book.Fields.Add(new Field("联系方式", info.S("contact"), v => info["contact"] = v.Trim(), hint: "电话或邮箱", maxLength: 200));
                 book.Fields.Add(new Field("取消 / 付款截止", info.S("deadline"), v => info["deadline"] = BookingInfo.CheckDate(v), hint: "YYYY-MM-DD，可留空", maxLength: 10));
-                book.Fields.Add(new Field("预订链接", info.S("link"), v => info["link"] = BookingInfo.CheckLink(v), hint: "https://…", maxLength: 1000));
-                Text(book, b, "reservation", "预约说明", 1000, "Multiline");
                 if (booking != null)
                 {
                     var d = booking;
@@ -242,6 +390,7 @@ public static class Forms
                         catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { f.Error = e.Message; }
                     }));
                 }
+            }
             }
             Text(f.Section("备注"), b, "notes", "备注", 20000, "Multiline");
         }

@@ -11,7 +11,7 @@ public static class Contract
     public const string NewerVersion = "该文件由更新版本的旅行规划创建，请升级软件后再打开。";
     public const int MaxBytes = 10 * 1024 * 1024;
     // v5 adds `bookingInfo` to bookable modules; v4 files are still read and upgraded on load.
-    public const int Version = 5;
+    public const int Version = 6;
     public static readonly Dictionary<string, string> Types = new() { ["activity"] = "景点与活动", ["transport"] = "交通", ["stay"] = "住宿", ["meal"] = "餐饮", ["note"] = "自由备注", ["checklist"] = "事项清单" };
     public static readonly Dictionary<string, string> Currencies = new() { ["CNY"] = "人民币", ["JPY"] = "日元", ["GBP"] = "英镑", ["USD"] = "美元", ["EUR"] = "欧元", ["HKD"] = "港币", ["NZD"] = "新西兰元" };
     public static readonly string[] Zones = ["Asia/Shanghai", "Asia/Tokyo", "Europe/London", "Europe/Paris", "Asia/Singapore", "America/New_York", "America/Los_Angeles", "Pacific/Auckland", "UTC"];
@@ -38,9 +38,15 @@ public static class Contract
             if (!envelope.ContainsKey("version") || envelope["version"] is JsonValue v && v.TryGetValue<decimal>(out var version) && version < 4) throw new InvalidDataException(OldVersion);
             if (envelope["version"] is JsonValue newer && newer.TryGetValue<decimal>(out var newerVersion) && newerVersion > Version) throw new InvalidDataException(NewerVersion);
         }
-        Require(envelope["format"]?.ToJsonString() == "\"trip-planner\"" && envelope["version"] is JsonValue versionValue && versionValue.TryGetValue<decimal>(out var numericVersion) && numericVersion is 4 or Version, "不支持此项目文件格式或版本。");
+        Require(envelope["format"]?.ToJsonString() == "\"trip-planner\"" && envelope["version"] is JsonValue versionValue && versionValue.TryGetValue<decimal>(out var numericVersion) && numericVersion is 4 or 5 or Version, "不支持此项目文件格式或版本。");
         Keys(envelope, "format", "version", "project"); Require(envelope["project"] is JsonObject); var p = envelope.O("project").Copy();
         if (envelope["version"]!.GetValue<decimal>() == 4) Upgrade(p);
+        if (envelope["version"]!.GetValue<decimal>() < 6 && p["days"] is JsonArray days)
+            foreach (var item in days.OfType<JsonObject>().SelectMany(d => d["items"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                item.Remove("reservation");
+                if (item["bookingInfo"] is JsonObject info) { info.Remove("link"); info.Remove("confirmation"); }
+            }
         Validate(p); return p;
     }
     // v4 → v5: every bookable module gains an empty `bookingInfo`. Malformed input is left for Validate to reject.
@@ -80,12 +86,23 @@ public static class Contract
             {
                 var type = b.S("type"); Require(Types.ContainsKey(type)); var fields = new List<string> { "id", "type", "notes" };
                 fields.AddRange(type == "transport" ? ["legs"] : type == "stay" ? ["place", "action", "schedule"] : type == "checklist" ? ["name", "location", "schedule", "checks"] : ["name", "location", "schedule"]);
-                if (HasBooking(b)) fields.AddRange(["booking", "reservation", "bookingInfo"]); if (HasCost(b)) fields.Add("cost"); Keys(b, fields.ToArray()); Claim(b["id"]); Text(b["notes"]);
-                if (HasBooking(b)) { Require(Bookings.ContainsKey(b.S("booking"))); Text(b["reservation"], 1000); var info = b["bookingInfo"]; Keys(info, BookingInfo.Keys); foreach (var key in BookingInfo.Keys) Text(info![key], 1000); BookingInfo.Validate(info!.AsObject()); }
+                if (type == "stay" && HasCost(b) && b.ContainsKey("stayPeriod"))
+                {
+                    fields.Add("stayPeriod");
+                    var period = b.O("stayPeriod"); Keys(period, "start", "end");
+                    int start = days.FindIndex(x => x.S("id") == period.S("start"));
+                    int end = days.FindIndex(x => x.S("id") == period.S("end"));
+                    Require(start >= 0 && end > start, "离店行程日必须晚于入住行程日。");
+                    Require(DateOnly.ParseExact(days[end].S("date"), "yyyy-MM-dd").DayNumber -
+                        DateOnly.ParseExact(days[start].S("date"), "yyyy-MM-dd").DayNumber == end - start,
+                        "请先补齐住宿区间缺少的行程日。");
+                }
+                if (HasBooking(b)) fields.AddRange(["booking", "bookingInfo"]); if (HasCost(b)) fields.Add("cost"); Keys(b, fields.ToArray()); Claim(b["id"]); Text(b["notes"]);
+                if (HasBooking(b)) { Require(Bookings.ContainsKey(b.S("booking"))); var info = b["bookingInfo"]; Keys(info, BookingInfo.Keys); foreach (var key in BookingInfo.Keys) Text(info![key], 1000); BookingInfo.Validate(info!.AsObject()); }
                 if (HasCost(b) && b["cost"] is not null) ValidateCost(b.O("cost"), cs);
                 if (type != "transport")
                 {
-                    var sc = b.O("schedule"); switch (sc.S("mode")) { case "none": Keys(sc, "mode"); break; case "period": Keys(sc, "mode", "label"); Name(sc["label"]); break; case "time": Keys(sc, "mode", "start", "end", "endDayOffset"); Require(Clock(sc.S("start")) && Clock(sc.S("end"))); Text(sc["start"], 5); Text(sc["end"], 5); Number(sc["endDayOffset"], 0, 2, true); Require(sc.I("endDayOffset") != 0 || sc.S("start") == "" || sc.S("end") == "" || string.CompareOrdinal(sc.S("end"), sc.S("start")) >= 0, "结束时间早于开始时间。"); break; default: Require(false); break; }
+                    var sc = b.O("schedule"); switch (sc.S("mode")) { case "none": Keys(sc, "mode"); break; case "period": Keys(sc, "mode", "label"); Name(sc["label"]); break; case "time": Keys(sc, "mode", "start", "end", "endDayOffset"); Require(Clock(sc.S("start")) && Clock(sc.S("end"))); Text(sc["start"], 5); Text(sc["end"], 5); Number(sc["endDayOffset"], 0, DateOnly.MaxValue.DayNumber - J.Date(d.S("date")).DayNumber, true); Require(sc.I("endDayOffset") != 0 || sc.S("start") == "" || sc.S("end") == "" || string.CompareOrdinal(sc.S("end"), sc.S("start")) >= 0, "结束时间早于开始时间。"); break; default: Require(false); break; }
                     if (type == "stay") { Name(b["place"]); Require(new[] { "入住", "退房", "回酒店" }.Contains(b.S("action"))); }
                     else { Name(b["name"]); Text(b["location"], 500); if (type == "checklist") { List(b["checks"], 0, 1000); foreach (var check in b.A("checks")) { Keys(check, "text", "done"); Name(check!["text"]); Bool(check["done"]); } } }
                     continue;

@@ -54,7 +54,7 @@ function write(p, { dayOverview = true, reminderMinutes = 0, costs = false } = {
           const info = [`第 ${i + 1} 程  ${l.from} → ${l.to}`, ...[l.mode, l.service, l.seat].filter(Boolean)];
           if (costs && l.cost) info.push('金额：' + M.costText(l.cost));
           info.push(...M.infoFields(b).map(f => f.label + '：' + f.text));
-          const description = join(...info, b.reservation ? '预约说明：' + b.reservation : '', b.notes ? '备注：' + b.notes : '');
+          const description = join(...info, b.notes ? '备注：' + b.notes : '');
           const title = [l.mode, l.service].filter(Boolean).join(' ') + ' · ' + l.from + ' → ' + l.to;
           timed(b.id + '-' + (i + 1), title, start, l.arrival.time ? point(p, l.arrival) : null, l.from, description);
         });

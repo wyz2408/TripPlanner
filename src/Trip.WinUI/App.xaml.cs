@@ -36,6 +36,7 @@ public partial class App : Application
             else if (arguments.Contains("--hover-only")) await Trip.WinUI.Checks.NativeUiChecks.RunHoverRegression(output);
             else if (arguments.Contains("--interaction-only")) await Trip.WinUI.Checks.NativeUiChecks.RunInteractions(output);
             else if (arguments.Contains("--tutorial-only")) await Trip.WinUI.Checks.NativeUiChecks.RunTutorial(output);
+            else if (arguments.Contains("--budget-revision")) await Trip.WinUI.Checks.NativeUiChecks.RunBudgetRevision(output);
             else if (arguments.Contains("--forms-only")) await Trip.WinUI.Checks.NativeUiChecks.RunForms(output);
             else if (arguments.Contains("--features-only")) await Trip.WinUI.Checks.NativeUiChecks.RunFeatures(output);
             else await Trip.WinUI.Checks.NativeUiChecks.Run(output);

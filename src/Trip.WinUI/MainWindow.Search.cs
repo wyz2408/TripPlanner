@@ -65,7 +65,7 @@ public sealed partial class MainWindow
         if (query == "") { searchHits = []; SearchBox.ItemsSource = null; SearchBox.IsSuggestionListOpen = false; return; }
         searchHits = ViewModel.Search(query);
         // An inert row keeps the list open so "no results" is visible rather than silent.
-        SearchBox.ItemsSource = searchHits.Count > 0 ? searchHits : new List<SearchHit> { new(SearchKind.Project, "", "", "", $"没有找到“{query}”", "可以搜索城市、景点、车次、备注或确认号；多个词用空格分隔", "", 0) };
+        SearchBox.ItemsSource = searchHits.Count > 0 ? searchHits : new List<SearchHit> { new(SearchKind.Project, "", "", "", $"没有找到“{query}”", "可以搜索城市、景点、车次、备注或预订平台；多个词用空格分隔", "", 0) };
         SearchBox.IsSuggestionListOpen = true;
     }
     async void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)

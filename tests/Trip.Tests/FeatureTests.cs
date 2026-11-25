@@ -23,11 +23,11 @@ internal static class FeatureTests
             Check(ProjectSearch.Find(projects, "湖滨  博物馆").Count == 0, "多词应同时满足");
             Check(ProjectSearch.Find(projects, "大运河 博物馆", sample.S("id"))[0].Title == "京杭大运河博物馆");
             Check(ProjectSearch.Fold("ＡＢＣ　１２") == "abc 12" && ProjectSearch.Find(projects, "ｈｚ").Count == 0, "全角字符应折叠为半角小写");
-            Check(ProjectSearch.Find([sample], "核对").Any(h => h.Snippet.StartsWith("预约：")), "预约说明应生成摘要");
+            Check(!ProjectSearch.Find([sample], "核对").Any(h => h.Snippet.StartsWith("预约：")), "不应搜索废弃的预约说明");
             Check(ProjectSearch.Find([sample], "2026-11-07").Any(h => h.Kind == SearchKind.Day), "应能按日期找到行程日");
-            var booked = sample.Copy(); var stay = booked.Entries().First(e => e.Item.S("type") == "stay").Item; stay.O("bookingInfo")["confirmation"] = "HZ-88310";
+            var booked = sample.Copy(); var stay = booked.Entries().First(e => e.Item.S("type") == "stay").Item; stay.O("bookingInfo")["contact"] = "HZ-88310";
             var byCode = ProjectSearch.Find([booked], "hz-88310");
-            Check(byCode.Count == 1 && byCode[0].ItemId == stay.S("id") && byCode[0].Snippet == "确认号：HZ-88310", "应能按确认号找到模块（不区分大小写）");
+            Check(byCode.Count == 1 && byCode[0].ItemId == stay.S("id") && byCode[0].Snippet == "联系方式：HZ-88310", "应能按联系方式找到模块（不区分大小写）");
             ProjectSearch.ExtraFields files = (pid, iid) => iid == stay.S("id") ? [("附件", "酒店确认单.pdf")] : [];
             Check(ProjectSearch.Find([sample], "确认单", null, files).Single().ItemId == stay.S("id"), "应能按附件名找到模块");
             Check(ProjectSearch.Find([sample], "   ").Count == 0);
@@ -61,8 +61,8 @@ internal static class FeatureTests
             Check(!unfolded.Contains("住宿 · "), "不应再生成跨天住宿日程");
             Check(Block("返程准备").Contains("☐") || Block("返程准备").Contains("☑"), "清单事项写入描述");
             Check(unfolded.Contains("TRIGGER:-PT30M") && unfolded.Contains("DTSTART;VALUE=DATE:20261106") && unfolded.Contains("TRANSP:TRANSPARENT"), "提醒与每日概览");
-            var withInfo = timed.Copy(); withInfo.Entries().First(e => e.Item.S("type") == "stay").Item.O("bookingInfo")["confirmation"] = "A,B;C";
-            Check(CalendarExport.Write(withInfo, new(), now).Text.Replace("\r\n ", "").Contains("确认号：A\\,B\\;C"), "预订信息写入描述，逗号和分号应转义");
+            var withInfo = timed.Copy(); withInfo.Entries().First(e => e.Item.S("type") == "stay").Item.O("bookingInfo")["contact"] = "A,B;C";
+            Check(CalendarExport.Write(withInfo, new(), now).Text.Replace("\r\n ", "").Contains("联系方式：A\\,B\\;C"), "预订信息写入描述，逗号和分号应转义");
             var again = CalendarExport.Write(timed, new(true, 30), now.AddDays(1));
             var uids = (string s) => s.Replace("\r\n ", "").Split("\r\n").Where(l => l.StartsWith("UID:")).ToList();
             Check(uids(text).SequenceEqual(uids(again.Text)), "重复导出的 UID 应保持不变");
@@ -120,14 +120,17 @@ internal static class FeatureTests
             Check(sample.Entries().Where(e => Contract.HasBooking(e.Item)).All(e => JsonNode.DeepEquals(e.Item["bookingInfo"], BookingInfo.Empty())), "v4 文件读取后应补齐空预订信息");
             Check(sample.Entries().Where(e => !Contract.HasBooking(e.Item)).All(e => !e.Item.ContainsKey("bookingInfo")), "无需预订的模块不应有预订信息");
             var p = sample.Copy(); var info = p.Entries().First(e => Contract.HasBooking(e.Item)).Item.O("bookingInfo");
-            info["provider"] = "携程"; info["link"] = "https://example.com/order"; info["deadline"] = "2026-11-01";
-            var raw = Contract.Write(p); Check(raw.Contains("\"version\": 5") && JsonNode.DeepEquals(Contract.Read(raw), p), "v5 往返无损");
-            info["link"] = "ftp://x"; Reject(() => Contract.Validate(p), "链接");
-            info["link"] = ""; info["deadline"] = "2026-02-30"; Reject(() => Contract.Validate(p), "截止");
-            info["deadline"] = ""; info["confirmation"] = new string('x', 101); Reject(() => Contract.Validate(p), "长度");
-            info["confirmation"] = ""; info.Remove("contact"); Reject(() => Contract.Validate(p));
+            info["provider"] = "携程"; info["deadline"] = "2026-11-01";
+            var envelope = JsonNode.Parse(Contract.Write(p))!.AsObject(); envelope["version"] = 5;
+            foreach (var (_, item) in envelope.O("project").Entries().Where(e => Contract.HasBooking(e.Item)))
+            {
+                item["reservation"] = "旧备注"; item.O("bookingInfo")["confirmation"] = "OLD"; item.O("bookingInfo")["link"] = "https://example.com";
+            }
+            Check(JsonNode.DeepEquals(Contract.Read(envelope.ToJsonString()), p), "v5 转换应只删除废弃字段");
+            info["deadline"] = "2026-02-30"; Reject(() => Contract.Validate(p), "截止");
+            info["deadline"] = ""; info.Remove("contact"); Reject(() => Contract.Validate(p));
             var c = sample.Copy(); c.Entries().First(e => !Contract.HasBooking(e.Item)).Item["bookingInfo"] = BookingInfo.Empty(); Reject(() => Contract.Validate(c));
-            Check(BookingInfo.CheckLink("example.com/a") == "https://example.com/a"); Reject(() => BookingInfo.CheckDate("2026-13-01"), "YYYY-MM-DD");
+            Reject(() => BookingInfo.CheckDate("2026-13-01"), "YYYY-MM-DD");
         });
 
         await testAsync("附件：保存、复制、清理孤立文件与旧版本地数据", async () =>
@@ -167,7 +170,10 @@ internal static class FeatureTests
             try
             {
                 var a = new WorkspaceStore(Path.Combine(dir, "a", "data"), Path.Combine(dir, "a", "projects"));
-                var p = sample.Copy(); var item = p.Entries().First(e => e.Item.S("booking") == "booked").Item; item.O("bookingInfo")["confirmation"] = "PKG-1";
+                var p = sample.Copy(); var item = p.Entries().First(e => e.Item.S("booking") == "booked").Item; item.O("bookingInfo")["contact"] = "PKG-1";
+                var stay = p.Entries().First(e => e.Item.S("type") == "stay" && e.Item.S("action") == "入住").Item;
+                stay["stayPeriod"] = J.Obj(new { start = p.A("days")[0]!.S("id"), end = p.A("days")[2]!.S("id") });
+                stay["cost"] = J.Obj(new { amount = 88.01m, basis = "total", currency = "CNY" });
                 await a.Save(p); p["notes"] = "第二版"; await a.Save(p);
                 var source = Path.Combine(dir, "票.pdf"); await File.WriteAllTextAsync(source, "ticket");
                 var file = await a.Local.Import(p.S("id"), source); await a.Local.SaveAttachments(p.S("id"), item.S("id"), [file]);
@@ -180,12 +186,14 @@ internal static class FeatureTests
                 Check(!result.Copied && result.Project.S("id") == p.S("id") && result.Attachments == 1 && result.History >= 1, $"导入结果 {result.Attachments}/{result.History}");
                 var imported = b.Local.Attachments(p.S("id"), item.S("id")).Single();
                 Check(File.ReadAllText(b.Local.AttachmentPath(p.S("id"), imported)) == "ticket" && imported.Name == "票.pdf", "附件内容应一致");
-                Check(b.State.Records.Single().Path.StartsWith(Path.Combine(dir, "b", "projects")) && b.Projects[p.S("id")].Entries().Any(e => e.Item["bookingInfo"]?["confirmation"]?.GetValue<string>() == "PKG-1"), "项目文件放入软件目录且保留预订信息");
+                Check(b.State.Records.Single().Path.StartsWith(Path.Combine(dir, "b", "projects")) && b.Projects[p.S("id")].Entries().Any(e => e.Item["bookingInfo"]?["contact"]?.GetValue<string>() == "PKG-1"), "项目文件放入软件目录且保留预订信息");
                 Check((await b.Local.History.List(p.S("id"))).Count == result.History, "历史版本随整合包导入");
 
                 var again = await b.ImportPackage(package);
                 Check(again.Copied && again.Project.S("id") != p.S("id") && again.Attachments == 1 && b.State.Records.Count == 2, "重复导入应作为副本");
-                var copyItem = again.Project.Entries().First(e => e.Item["bookingInfo"]?["confirmation"]?.GetValue<string>() == "PKG-1").Item;
+                Check(Planner.Rows(again.Project).SequenceEqual(Planner.Rows(p)), "整合包复制后住宿分摊的日期和金额应一致");
+                Check(again.Project.Entries().Single(e => e.Item.ContainsKey("stayPeriod")).Item.O("stayPeriod").S("end") == again.Project.A("days")[2]!.S("id"), "副本离店日必须引用副本的行程日");
+                var copyItem = again.Project.Entries().First(e => e.Item["bookingInfo"]?["contact"]?.GetValue<string>() == "PKG-1").Item;
                 Check(b.Local.Attachments(again.Project.S("id"), copyItem.S("id")).Count == 1, "副本的附件按新 ID 关联");
 
                 var broken = Path.Combine(dir, "broken.trippack"); await File.WriteAllTextAsync(broken, "not a zip");

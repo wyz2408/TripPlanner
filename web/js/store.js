@@ -17,10 +17,16 @@ window.TripStore = (() => {
   const tx = mode => db.transaction(STORE, mode).objectStore(STORE);
   async function all() {
     const list = db ? await wrap(tx('readonly').getAll()) : [...memory.values()];
+    // Unversioned browser records were written by the v5 editor. Upgrade the
+    // copy returned to the editor; its next save writes a versioned record.
+    for (const rec of list) if (rec.version == null) {
+      rec.project = TripModel.read(JSON.stringify({ format: 'trip-planner', version: 5, project: rec.project }));
+      rec.version = 6;
+    }
     return list.sort((a, b) => b.updated - a.updated);
   }
   async function put(project) {
-    const rec = { id: project.id, project, updated: Date.now() };
+    const rec = { id: project.id, version: 6, project, updated: Date.now() };
     if (db) await wrap(tx('readwrite').put(rec)); else memory.set(rec.id, rec);
     return rec;
   }

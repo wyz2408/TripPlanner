@@ -21,7 +21,7 @@ public sealed class Dialogs
         showing = true;
         try
         {
-            if (form.Title is "添加行程模块" or "转换模块类型")
+            if (form.Title is "添加行程模块")
             {
                 await ShowModulePicker(form);
                 return;
@@ -74,7 +74,7 @@ public sealed class Dialogs
     {
         var picker = new FileOpenPicker(); picker.FileTypeFilter.Add("*"); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSingleFileAsync())?.Path;
     }
-    static string FileTypeName(string extension) => extension switch { "trip" => "旅行项目", "ics" => "iCalendar 日历", "trippack" => "旅行整合包（Windows）", _ => "PDF 文档" };
+    static string FileTypeName(string extension) => extension switch { "trip" => "旅行项目", "xlsx" => "Excel 工作簿", "ics" => "iCalendar 日历", "trippack" => "旅行整合包（Windows）", _ => "PDF 文档" };
     public async Task<string?> SaveFile(string name, string extension = "trip")
     {
         var picker = new FileSavePicker { SuggestedFileName = name, DefaultFileExtension = "." + extension }; picker.FileTypeChoices.Add(FileTypeName(extension), new List<string> { "." + extension }); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSaveFileAsync())?.Path;

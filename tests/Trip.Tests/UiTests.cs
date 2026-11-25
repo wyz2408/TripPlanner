@@ -29,9 +29,104 @@ internal static class UiTests
                 Field Field(string label) => f.Sections.SelectMany(s => s.Fields).First(x => x.Label == label);
                 if (type == "transport") { Field("出发地点").Value = "测试出发地"; Field("到达地点").Value = "测试目的地"; Field("时间安排").Value = "duration"; Field("小时").Value = "1"; Field("分钟").Value = "30"; }
                 else Field(type == "stay" ? "住宿地点" : type == "activity" ? "景点 / 活动名称" : type == "meal" ? "餐厅 / 用餐安排" : "名称").Value = "表单测试";
-                Field("金额").Value = "12.50"; Assert(Field("计价人数（1–100）").Value == "2", "默认人数错误"); Pump(((IAsyncRelayCommand)f.SaveCommand).ExecuteAsync(null)); Assert(f.Error == "", f.Error); Assert(saved != null, "没有提交"); p.A("days")[0]!.A("items").Add(saved); Contract.Validate(p); Assert(Planner.Planned(saved!) == 25, "金额错误");
-                Field("计价方式").Value = "total"; Assert(Planner.Costs(item).All(c => !c.ContainsKey("count")), "合计残留count"); if (type == "stay") { Field("行动").Value = "退房"; Assert(!item.ContainsKey("booking") && !item.ContainsKey("reservation") && !item.ContainsKey("cost"), "退房条件字段错误"); }
+                Field("金额").Value = "12.50"; Assert(Field("计价人数").Value == "2", "默认人数错误"); Pump(((IAsyncRelayCommand)f.SaveCommand).ExecuteAsync(null)); Assert(f.Error == "", f.Error); Assert(saved != null, "没有提交"); p.A("days")[0]!.A("items").Add(saved); Contract.Validate(p); Assert(Planner.Planned(saved!) == 25, "金额错误");
+                Field("计价方式").Value = "total"; Assert(Planner.Costs(item).All(c => !c.ContainsKey("count")), "合计残留count"); if (type == "stay") { Field("住宿操作").Value = "退房"; Assert(!item.ContainsKey("booking") && !item.ContainsKey("reservation") && !item.ContainsKey("cost"), "退房条件字段错误"); }
             }
+        });
+        test("常用预约平台跨项目保存和选用", () =>
+        {
+            var dir = Path.Combine(output, "platforms-" + Guid.NewGuid().ToString("N"));
+            var store = new WorkspaceStore(dir, Path.Combine(dir, "projects"));
+            var vm = new MainViewModel(store, new Dialogs());
+            Pump(vm.SaveBookingPlatforms(" 携程 \n酒店官网\n携程"));
+            var reopened = new WorkspaceStore(dir, Path.Combine(dir, "projects"));
+            Pump(reopened.Load());
+            Assert(reopened.State.BookingPlatforms.SequenceEqual(new[] { "携程", "酒店官网" }), "全局设置未正确保存");
+            var trip = sample.Copy();
+            var day = trip.A("days")[0]!.S("id");
+            var item = Planner.Item("activity", trip, day);
+            var booking = new BookingDraft([], () => Task.FromResult<Attachment?>(null), _ => {}) { Platforms = reopened.State.BookingPlatforms };
+            var form = Forms.Item(trip, item, day, (_, _) => Task.CompletedTask, booking);
+            form.Sections.SelectMany(s => s.Fields).Single(f => f.Label == "常用平台").Value = "酒店官网";
+            Assert(item.O("bookingInfo").S("provider") == "酒店官网", "平台名称没有填入模块");
+        });
+        test("跨天结束日期按实际日期计算，住宿起止同行", () =>
+        {
+            var p = Planner.Create("跨天测试");
+            var start = Planner.Day("2026-11-01", "北京");
+            var end = Planner.Day("2026-11-06", "杭州");
+            p.A("days").Add(start); p.A("days").Add(end);
+            var item = Planner.Item("stay", p, start.S("id"));
+            item["place"] = "湖滨酒店"; start.A("items").Add(item);
+            var form = Forms.Item(p, item, start.S("id"), (_, _) => Task.CompletedTask);
+            Field Get(string label) => form.Sections.SelectMany(s => s.Fields).Single(f => f.Label == label);
+            Get("时间安排").Value = "time"; Get("跨天行程").Flag = true;
+            Assert(Get("结束日期").Choices.Single().Label.Contains("2026-11-06") && item.O("schedule").I("endDayOffset") == 5, "跨天按序号而非日期计算");
+            Contract.Read(Contract.Write(p));
+            Get("跨天行程").Flag = false;
+            Assert(item.O("schedule").I("endDayOffset") == 0 && !form.Sections.SelectMany(s => s.Fields).Any(f => f.Label == "结束日期"), "取消跨天未清理");
+            Get("住宿计价").Value = "total";
+            Assert(Get("入住行程日").RowGroup == "stayDates" && Get("离店行程日").RowGroup == "stayDates", "住宿日期未分配到同一行");
+            var settings = Forms.Project(p, _ => Task.CompletedTask, false);
+            var zones = settings.Sections.SelectMany(s => s.Fields).Single(f => f.Label == "默认时区").Choices;
+            Assert(zones.Select(z => z.Key).ToHashSet().SetEquals(Contract.Zones) && zones.Single(z => z.Key == "Asia/Shanghai").Label.Contains("北京"), "默认时区选项不完整");
+        });
+        test("货币设置隐藏与恢复、自定义货币添加与删除", () =>
+        {
+            var p = Planner.Create("测试");
+            var form = Forms.Project(p, _ => Task.CompletedTask, false);
+            FormViewModel? child = null;
+            form.ChildRequested += editor => child = editor;
+            Field Get(FormViewModel f, string name) => f.Sections.SelectMany(s => s.Fields).Single(a => a.Label == name);
+            void Open(string action) => form.Sections.SelectMany(s => s.Actions).Single(a => a.Label == action).Command.Execute(null);
+            Get(form, "多货币").Flag = true;
+            Open("添加货币");
+            Get(child!, "中文货币名称").Value = "测试币";
+            Get(child!, "货币代码").Value = "abc";
+            Get(child!, "汇率（1 单位外币兑人民币）").Value = "2.5";
+            Pump(((IAsyncRelayCommand)child!.SaveCommand).ExecuteAsync(null));
+            Assert(p.Money().O("rates").N("ABC") == 2.5m, "自定义汇率未保存");
+            Get(form, "多货币").Flag = false;
+            var budget = Forms.Project(p, _ => Task.CompletedTask, false, budgetOnly: true);
+            foreach (var settings in new[] { form, budget })
+                Assert(!settings.Sections.Any(s => s.Title == "自定义货币" || s.Fields.Any(f => f.Label.StartsWith("1 "))), "关闭后仍展示汇率");
+            Get(form, "多货币").Flag = true;
+            Assert(Get(form, "1 测试币 ABC = 人民币").Value == "2.5", "恢复多货币时数据丢失");
+            Get(form, "默认币种").Value = "ABC";
+            Open("删除已添加的货币");
+            Pump(((IAsyncRelayCommand)child!.SaveCommand).ExecuteAsync(null));
+            Assert(child.Error.Length > 0 && p.Money().O("customCurrencies").ContainsKey("ABC"), "删除了使用中的货币");
+            Get(form, "默认币种").Value = "CNY";
+            Open("删除已添加的货币");
+            Pump(((IAsyncRelayCommand)child!.SaveCommand).ExecuteAsync(null));
+            Assert(!p.Money().O("customCurrencies").ContainsKey("ABC") && !p.Money().O("rates").ContainsKey("ABC"), "删除货币后残留汇率");
+        });
+        test("无需预订隐藏相关字段并保留再次选择的资料", () =>
+        {
+            var p = sample.Copy(); var day = p.A("days")[0]!.S("id"); var b = Planner.Item("activity", p, day);
+            var form = Forms.Item(p, b, day, (_, _) => Task.CompletedTask);
+            var fields = () => form.Sections.SelectMany(s => s.Fields);
+            fields().Single(f => f.Label == "联系方式").Value = "前台电话";
+            fields().Single(f => f.Label == "预订状态").Value = "none";
+            Assert(fields().All(f => f.Label != "联系方式" && f.Label != "取消 / 付款截止"), "无需预订时仍显示详情");
+            fields().Single(f => f.Label == "预订状态").Value = "booked";
+            Assert(fields().Single(f => f.Label == "联系方式").Value == "前台电话", "重新启用时详情丢失");
+        });
+        test("交通总价与分程切换不重复计费", () =>
+        {
+            var p = sample.Copy(); var day = p.A("days")[0]!.AsObject();
+            var item = Planner.Item("transport", p, day.S("id")); item.A("legs").Add(Planner.Leg(p, day.S("id")));
+            foreach (var leg in item.A("legs").Objects()) { leg["from"] = "甲"; leg["to"] = "乙"; leg["cost"] = J.Obj(new { amount = 2, currency = "CNY", basis = "total" }); }
+            item.A("legs")[1]!["to"] = "终点";
+            day.A("items").Add(item);
+            var form = Forms.Item(p, item, day.S("id"), (_, _) => Task.CompletedTask);
+            Field Field(string name) => form.Sections.SelectMany(s => s.Fields).First(f => f.Label == name);
+            Field("交通费用").Value = "whole"; Field("计价方式").Value = "total"; Field("金额").Value = "6";
+            Contract.Validate(p); Assert(Planner.Planned(item) == 6 && Planner.Costs(item).Count() == 1, "重复收取分程金额");
+            Assert(Planner.Rows(p).Any(r => r.Name == "甲 → 终点" && r.Amount == 6), "整程总价应显示首末站");
+            Field("交通费用").Value = "legs"; Assert(Planner.Planned(item) == 4, "分程费用未恢复");
+            Field("交通费用").Value = "whole"; Contract.Validate(p); Assert(Planner.Planned(item) == 6, "总价未恢复");
+            var copy = Contract.Read(Contract.Write(p)); Assert(Planner.Planned(copy.Entries().Single(e => e.Item.S("id") == item.S("id")).Item) == 6, "重新打开总价错误");
         });
         test("金额留空无费用、零金额有效、清空移除费用", () => {
             var day = sample.A("days")[0]!.S("id"); var item = Planner.Item("meal", sample, day);
