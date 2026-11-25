@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Text.Json.Nodes;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Trip.Core;
@@ -66,7 +66,7 @@ public static class ModulePresentation
     public static List<ModuleFact> Facts(JsonObject p, JsonObject b)
     {
         var facts = new List<ModuleFact>();
-        if (b.S("type") == "stay") facts.Add(new("住宿操作", b.S("action")));
+        if (b.S("type") == "stay") facts.Add(new("行动", b.S("action")));
         else if (b.S("location") != "") facts.Add(new("地点", b.S("location")));
         if (b["cost"] is JsonObject c) facts.Add(new("金额", $"{c.S("currency")} {c.N("amount"):N2}" + (c.S("basis") == "person" ? $" / 人 × {c.I("count")}  ·  合计 {Planner.Planned(b):N2}" : "  ·  合计")));
         if (b.S("notes") != "") facts.Add(new("备注", b.S("notes")));

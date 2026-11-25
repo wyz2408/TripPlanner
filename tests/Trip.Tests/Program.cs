@@ -127,6 +127,20 @@ internal static class Program
             var each = ExportService.Layout(sample, new("itinerary", true, true, true), "");
             Check(each.Pages.Count == 3, "每天单独分页失效");
         });
+        Test("PDF单程航班与地铁换乘的路线标题样式一致", () =>
+        {
+            var trip = sample.Copy();
+            var day = trip.A("days")[0]!.AsObject();
+            var metro = day.A("items")[0]!.A("legs")[0]!;
+            var flight = Planner.Item("transport", trip, day.S("id"));
+            var leg = flight.A("legs")[0]!;
+            leg["mode"] = "飞机"; leg["from"] = "杭州萧山"; leg["to"] = "北京首都";
+            day.A("items").Add(flight);
+            var runs = ExportService.Layout(trip, new(), "").Pages.SelectMany(page => page.Runs).ToList();
+            var station = runs.First(r => r.Text == metro.S("from") + " → " + metro.S("to"));
+            var airport = runs.Single(r => r.Text == "杭州萧山 → 北京首都" && r.Size == station.Size);
+            Check(airport.Color == station.Color && !airport.Bold && !station.Bold);
+        });
         Test("PDF长标题分程金额与文字宽度", () =>
         {
             var c = sample.Copy();

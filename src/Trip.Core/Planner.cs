@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
 
 namespace Trip.Core;
 
@@ -84,7 +84,7 @@ public static class Planner
                 if (costs && l["cost"] is JsonObject fare) time += (time == "" ? "" : "\n") + "金额：" + CostText(fare);
                 lines.Add($"第{i + 1}程  {l.S("from")} → {l.S("to")}\n{string.Join(" · ", new[] { l.S("mode"), l.S("service"), l.S("seat"), time }.Where(x => x != ""))}");
             }
-        else if (b.S("type") == "stay") lines.Add("住宿操作：" + b.S("action")); else if (b.S("location") != "") lines.Add("地点：" + b.S("location"));
+        else if (b.S("type") == "stay") lines.Add("行动：" + b.S("action")); else if (b.S("location") != "") lines.Add("地点：" + b.S("location"));
         foreach (var (label, text) in BookingInfo.Fields(b)) lines.Add(label + "：" + text); if (costs && b["cost"] is JsonObject c) lines.Add($"金额：{c.S("currency")} {c.N("amount"):N2}" + (c.S("basis") == "person" ? $" / 人 × {c.I("count")}" : "")); if (notes && b.S("notes") != "") lines.Add("备注：" + b.S("notes")); return string.Join("\n", lines);
     }
     public static JsonObject Duplicate(JsonObject p)

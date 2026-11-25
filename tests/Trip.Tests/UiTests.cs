@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -30,7 +30,7 @@ internal static class UiTests
                 if (type == "transport") { Field("出发地点").Value = "测试出发地"; Field("到达地点").Value = "测试目的地"; Field("时间安排").Value = "duration"; Field("小时").Value = "1"; Field("分钟").Value = "30"; }
                 else Field(type == "stay" ? "住宿地点" : type == "activity" ? "景点 / 活动名称" : type == "meal" ? "餐厅 / 用餐安排" : "名称").Value = "表单测试";
                 Field("金额").Value = "12.50"; Assert(Field("计价人数").Value == "2", "默认人数错误"); Pump(((IAsyncRelayCommand)f.SaveCommand).ExecuteAsync(null)); Assert(f.Error == "", f.Error); Assert(saved != null, "没有提交"); p.A("days")[0]!.A("items").Add(saved); Contract.Validate(p); Assert(Planner.Planned(saved!) == 25, "金额错误");
-                Field("计价方式").Value = "total"; Assert(Planner.Costs(item).All(c => !c.ContainsKey("count")), "合计残留count"); if (type == "stay") { Field("住宿操作").Value = "退房"; Assert(!item.ContainsKey("booking") && !item.ContainsKey("reservation") && !item.ContainsKey("cost"), "退房条件字段错误"); }
+                Field("计价方式").Value = "total"; Assert(Planner.Costs(item).All(c => !c.ContainsKey("count")), "合计残留count"); if (type == "stay") { Field("行动").Value = "退房"; Assert(!item.ContainsKey("booking") && !item.ContainsKey("reservation") && !item.ContainsKey("cost"), "退房条件字段错误"); }
             }
         });
         test("常用预约平台跨项目保存和选用", () =>

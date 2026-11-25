@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Windows.Input;
@@ -293,7 +293,7 @@ public static class Forms
                 {
                     Text(s, b, "place", "住宿地点"); var places = p.Entries().Where(x => x.Item.S("type") == "stay" && string.CompareOrdinal(x.Day.S("date"), p.A("days").Objects().First(d => d.S("id") == dayId).S("date")) <= 0).Reverse().Select(x => x.Item.S("place")).Concat(p.Settings().A("stayPlaces").Select(x => x!.GetValue<string>())).Distinct().ToList();
                     if (places.Count > 0) s.Fields.Add(new Field("已用住宿地点", "", v => { b["place"] = v; Build(); }, "Choice", Choices(places)));
-                    Select(s, b, "action", "住宿操作", Choices(["入住", "退房", "回酒店"]), () => { if (Contract.HasBooking(b)) { b["booking"] ??= "unknown"; b["bookingInfo"] ??= BookingInfo.Empty(); if (!b.ContainsKey("cost")) b["cost"] = null; } else { b.Remove("booking"); b.Remove("reservation"); b.Remove("bookingInfo"); b.Remove("cost"); b.Remove("stayPeriod"); } Build(); });
+                    Select(s, b, "action", "行动", Choices(["入住", "退房", "回酒店"]), () => { if (Contract.HasBooking(b)) { b["booking"] ??= "unknown"; b["bookingInfo"] ??= BookingInfo.Empty(); if (!b.ContainsKey("cost")) b["cost"] = null; } else { b.Remove("booking"); b.Remove("reservation"); b.Remove("bookingInfo"); b.Remove("cost"); b.Remove("stayPeriod"); } Build(); });
                 }
                 else { Text(s, b, "name", type == "meal" ? "餐厅 / 用餐安排" : type == "activity" ? "景点 / 活动名称" : "名称"); Text(s, b, "location", type == "activity" ? "地址与地点" : "地点", 500); }
                 if (type == "checklist") { var checks = b.A("checks"); f.Section("清单事项"); foreach (var check in checks.Objects().ToList()) { var row = new FormSection { InlineActions = true, CompactRow = true }; f.Sections.Add(row); row.Fields.Add(new Field("已完成", check.B("done"), v => check["done"] = v) { Kind = "Check", RowGroup = "check" }); Text(row, check, "text", "事项"); row.Fields.Last().RowGroup = "check"; row.Actions.Add(new("删除事项", () => f.Run(() => { checks.Remove(check); Build(); }))); } f.Section("").Actions.Add(new("添加事项", () => f.Run(() => { Contract.Require(checks.Count < 1000, "最多 1000 项。"); checks.Add(J.Obj(new { text = "", done = false })); Build(); }))); }
