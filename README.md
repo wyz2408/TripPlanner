@@ -1,37 +1,51 @@
-﻿# 旅行规划 1.0.0
+# 旅行规划
 
-当前桌面应用采用 .NET 8 / WinUI 3。完整解决方案为 `TripPlanner.sln`，Visual Studio 启动项目选择 `Trip.WinUI`。`Trip.App` 保留早期 WPF 前端及共享视图模型，当前交付程序不依赖它的界面。
+离线旅行规划工具。Windows 版用于规划与编辑，iPhone 版用于旅行中查阅与修改；另有可独立使用的静态网页版。项目文件通过 .trip 或 .trippack 手动交换。
 
-## 运行
+## 仓库目录
 
-关闭旧窗口，运行 `artifacts/release/旅行规划/TripPlanner.WinUI.exe`。所有数据都保存在软件目录内：`data\`（工作区、版本历史、预订附件、临时预览）和 `projects\`（新建的项目文件），移动或备份时复制整个运行目录即可，重新发布时不要删除这两个文件夹。旧版保存在用户目录（`%LOCALAPPDATA%\TripPlanner.Native`、`文档\旅行规划`）的数据会在首次启动时自动迁移，旧文件移入回收站；项目使用 `.trip v5` 格式（v4 文件可直接打开并自动升级，保存时写为 v5）；更旧的格式会明确拒绝打开，更新版本软件创建的文件会提示升级。 多程交通可分别保存费用；包含分程费用的项目应使用本次新版打开，旧版 HTML 程序不支持新增字段。
+| 目录 | 内容 |
+| --- | --- |
+| [windows/](windows/README.md) | Windows 解决方案、源码、测试和互操作工具 |
+| [ios/](ios/README.md) | iPhone SwiftUI 工程、资源和交换测试 |
+| [web/](web/README.md) | 静态网页版；js/model.js 同时被 iOS 工程引用 |
+| [docs/](docs/仓库维护说明.md) | 开发资料、仓库整理与 GitHub 上传说明 |
+| [reference/](reference/README.md) | 历史源码、交接资料和测试示例 |
+| .github/ | 手动触发的 iPhone 构建工作流 |
 
-## 功能补充
+本地发布程序位于 `windows/artifacts/release/`，旧源码压缩包和本机启动配置位于 `.local/`，这些内容均不提交 Git。
 
-- **全局搜索**：标题栏搜索框（Ctrl+F / Ctrl+K）同时搜索所有项目的名称、城市、日期、模块、地点、车次、备注、预约说明和确认号；多个词用空格分隔，需同时匹配。
-- **在线汇率**：项目设置 → 预算及汇率 →“在线更新汇率”。先取欧洲央行参考汇率（Frankfurter），其余币种用 ExchangeRate-API 补齐，填入表单后需点保存才生效。
-- **版本历史**：更多 → 版本历史。每次保存自动记录，10 分钟内合并为一个版本；自动版本保留 30 天，命名版本一直保留。恢复前会保留当前内容的备份，恢复后可按 Ctrl+Z 撤销。
-- **导出日历**：更多 → 导出日历 (.ics)。要求每个模块都有具体时间（交通需每一程都有出发时间），否则会提示“填写时间”并跳转打开第一个未填写的模块。每个模块（含入住、回酒店、退房各自）生成独立事件，只有开始时间时按 1 小时显示；可选每日全天概览和提前提醒；重复导出的事件 UID 不变，导入时会更新而不会重复。
-- **预订信息与附件**：模块编辑的“预订与预约”中可填写平台、确认号、联系方式、截止日期、链接（保存在 `.trip` 的 `bookingInfo` 中），并添加确认单等附件（单个最大 50 MB）。
-- **两种导出**：更多 → 导出 .trip 文件（纯项目文件，供网页版打开）；导出整合包 `.trippack`（项目 + 附件 + 版本历史，仅 Windows 版可导入，通过“打开文件”或拖入窗口导入，已存在的项目会作为副本导入）。
+## 各端入口
 
-附件和版本历史保存在软件目录的 `data\local\`，只有整合包会带上它们。删除项目时它们一同移入回收站。
+- **Windows**：.NET 8 / WinUI 3。打开 `windows/TripPlanner.sln`，启动项目选择 `Trip.WinUI`。
+- **iPhone**：SwiftUI / iOS 26。在 Mac 的 Xcode 中打开 `ios/TripPlanner.xcodeproj`。
+- **Web**：直接打开 `web/index.html`，无需构建。
 
-## 构建
+请保留完整仓库结构：iOS 引用 `web/js/model.js`，Windows 测试依赖 `reference/` 和 `web/`。不要只上传 ios/ 或 windows/ 子目录。
 
-本机 SDK 由 `global.json` 固定。发布配置会包含 WinUI 界面资源和运行依赖。
+## 数据与兼容性
+
+- Windows 与网页版当前写出 .trip v6，可读取并升级 v4、v5。
+- .trip 是纯项目文件；Windows 的 .trippack 整合包包含项目、附件及版本历史。
+- Windows 导入已有项目 ID 的整合包时会创建副本。
+- **iOS 尚未完成 v6 适配与验收**：Swift 代码仍包含 v5 写出逻辑，当前共享 JavaScript 模型已升级到 v6，3 项 Node 合同测试全部失败。修复并完成 Xcode、模拟器及真机验证前，不应依赖 iOS 与当前 Windows 版进行正式数据往返。
+
+个人行程、运行数据、构建缓存、发布程序和签名材料已加入 .gitignore；仓库保留杭州示例和 Windows 交换测试包。
+
+## 本地验证
+
+在 Windows 的仓库根目录执行：
 
 ```powershell
+Push-Location windows
 dotnet restore TripPlanner.sln
 dotnet build src/Trip.WinUI/Trip.WinUI.csproj -c Debug
-dotnet publish src/Trip.WinUI/Trip.WinUI.csproj -c Release -r win-x64 --self-contained true -o artifacts/release/旅行规划 -p:DebugType=None -p:DebugSymbols=false
+dotnet run --project tests/Trip.Tests -c Release -- ..
+Pop-Location
+
+node --test ios/TripPlannerTests/contract.test.cjs
 ```
 
-## 验证
+2026-11-25 目录整理后：Windows 测试 60 项通过；iOS Node 合同测试 3 项失败，整理前也存在相同失败。Node 测试不能替代 Swift 编译或真机验证。
 
-```powershell
-dotnet run --project tests/Trip.Tests -c Release -- .
-dotnet run --project tests/Trip.Tests -c Release -- . --pdf-only
-```
-
-测试会生成隔离数据和 PDF，可重新生成。原始资料位于 `reference`。实际运行不需要 Node.js；原版 JavaScript 互操作测试使用本机 Node.js。
+上传 GitHub 前参阅[仓库维护说明](docs/仓库维护说明.md)。现有 iPhone 工作流只通过 workflow_dispatch 手动触发，生成的 IPA 未签名；本次整理没有执行远程构建或推送。

@@ -1,6 +1,43 @@
 **/bin/
 **/obj/
-.vs/
-artifacts/
+**/.vs/
+**/artifacts/
 *.user
 *.suo
+
+# Local tools, archives and editor state
+.local/
+.claude/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+*.tmp
+*.zip
+
+# Xcode build products and signing material
+**/DerivedData/
+**/build/
+**/xcuserdata/
+*.xcuserstate
+*.ipa
+*.xcarchive/
+*.dSYM/
+*.p12
+*.mobileprovision
+
+# JavaScript dependencies
+**/node_modules/
+
+# Personal travel data; keep only the repository's known test fixtures
+**/data/
+**/projects/
+*.trip
+*.trippack
+!/reference/handoff/杭州三日示例.trip
+!/ios/TripPlannerTests/WindowsExchange.trippack
+.env
+.env.*
+!.env.example

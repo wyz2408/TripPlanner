@@ -20,7 +20,7 @@ internal static class UiTests
     public static void Run(string root, Action<string, Action> test)
     {
         var app = new Application(); app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/TripPlanner;component/Themes/Light.xaml", UriKind.Relative) }); app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/TripPlanner;component/Themes/Controls.xaml", UriKind.Relative) });
-        var output = Path.Combine(root, "artifacts", "tests"); var sample = Contract.Read(File.ReadAllText(Path.Combine(root, "reference", "handoff", "杭州三日示例.trip")));
+        var output = Path.Combine(root, "windows", "artifacts", "tests"); var sample = Contract.Read(File.ReadAllText(Path.Combine(root, "reference", "handoff", "杭州三日示例.trip")));
         test("实际模块表单保存六种模块、条件字段切换", () =>
         {
             foreach (var type in Contract.Types.Keys)

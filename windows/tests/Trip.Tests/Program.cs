@@ -14,7 +14,7 @@ internal static class Program
     {
         filters = args.Where(a => a.StartsWith("--match=")).Select(a => a[8..]).ToArray();
         pdfOnly = args.Contains("--pdf-only");
-        root = Path.GetFullPath(args.FirstOrDefault() ?? Directory.GetCurrentDirectory()); output = Path.Combine(root, "artifacts", "tests"); Directory.CreateDirectory(output);
+        root = Path.GetFullPath(args.FirstOrDefault() ?? Directory.GetCurrentDirectory()); output = Path.Combine(root, "windows", "artifacts", "tests"); Directory.CreateDirectory(output);
         try { Run().GetAwaiter().GetResult(); if (!pdfOnly) FeatureTests.Run(Contract.Read(File.ReadAllText(Path.Combine(root, "reference", "handoff", "杭州三日示例.trip"))), output, Test, TestAsync).GetAwaiter().GetResult(); UiTests.Run(root, Test); } catch (Exception e) { Console.WriteLine("FATAL " + e); failed++; }
         Console.WriteLine($"RESULT: {passed} passed, {failed} failed"); return failed == 0 ? 0 : 1;
     }
@@ -206,11 +206,11 @@ internal static class Program
             Contract.Validate(Planner.Duplicate(expected));
             File.WriteAllText(file, Contract.Write(expected));
             var start = new ProcessStartInfo("node") { UseShellExecute = false };
-            foreach (string arg in new[] { Path.Combine(root, "tools", "interop.cjs"), root, file, "current" }) start.ArgumentList.Add(arg);
+            foreach (string arg in new[] { Path.Combine(root, "windows", "tools", "interop.cjs"), root, file, "current" }) start.ArgumentList.Add(arg);
             using var proc = Process.Start(start)!; proc.WaitForExit(); Check(proc.ExitCode == 0);
             expected["notes"] = "JavaScript往返修改";
             Check(JsonNode.DeepEquals(expected, Contract.Read(File.ReadAllText(Path.Combine(output, "javascript.trip")))));
         });
-        Test("原JavaScript网页版v4文件可读取并升级为v6", () => { var file = Path.Combine(output, "web-v4.trip"); File.Copy(Path.Combine(root, "reference", "handoff", "杭州三日示例.trip"), file, true); var node = new ProcessStartInfo("node") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true }; node.ArgumentList.Add(Path.Combine(root, "tools", "interop.cjs")); node.ArgumentList.Add(root); node.ArgumentList.Add(file); using var proc = Process.Start(node)!; var stdout = proc.StandardOutput.ReadToEnd(); var stderr = proc.StandardError.ReadToEnd(); proc.WaitForExit(); Check(proc.ExitCode == 0, stderr); var js = Contract.Read(File.ReadAllText(Path.Combine(output, "javascript.trip"))); Check(js.S("notes") == "JavaScript往返修改"); Check(js.Entries().Where(e => Contract.HasBooking(e.Item)).All(e => e.Item["bookingInfo"] is JsonObject), "v4 升级后缺少预订信息字段"); Check(Contract.Write(js).Contains("\"version\": 6"), "保存应写为 v6"); Console.WriteLine(stdout.Trim()); });
+        Test("原JavaScript网页版v4文件可读取并升级为v6", () => { var file = Path.Combine(output, "web-v4.trip"); File.Copy(Path.Combine(root, "reference", "handoff", "杭州三日示例.trip"), file, true); var node = new ProcessStartInfo("node") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true }; node.ArgumentList.Add(Path.Combine(root, "windows", "tools", "interop.cjs")); node.ArgumentList.Add(root); node.ArgumentList.Add(file); using var proc = Process.Start(node)!; var stdout = proc.StandardOutput.ReadToEnd(); var stderr = proc.StandardError.ReadToEnd(); proc.WaitForExit(); Check(proc.ExitCode == 0, stderr); var js = Contract.Read(File.ReadAllText(Path.Combine(output, "javascript.trip"))); Check(js.S("notes") == "JavaScript往返修改"); Check(js.Entries().Where(e => Contract.HasBooking(e.Item)).All(e => e.Item["bookingInfo"] is JsonObject), "v4 升级后缺少预订信息字段"); Check(Contract.Write(js).Contains("\"version\": 6"), "保存应写为 v6"); Console.WriteLine(stdout.Trim()); });
     }
 }
