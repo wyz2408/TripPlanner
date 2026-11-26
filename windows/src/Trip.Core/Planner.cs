@@ -124,10 +124,61 @@ public static class Planner
 
 public sealed class EditSession
 {
-    public JsonObject Project { get; private set; }
-    readonly List<JsonObject> undo = [], redo = [];
-    public bool CanUndo => undo.Count > 0; public bool CanRedo => redo.Count > 0;
-    public EditSession(JsonObject project) { Contract.Validate(project); Project = project.Copy(); }
-    public void Apply(Action<JsonObject> change) { var next = Project.Copy(); change(next); Planner.SortDays(next); Contract.Validate(next); if (next.ToJsonString() == Project.ToJsonString()) return; undo.Add(Project); if (undo.Count > 40) undo.RemoveAt(0); redo.Clear(); Project = next; }
-    public void History(bool back) { var from = back ? undo : redo; var to = back ? redo : undo; if (from.Count == 0) return; to.Add(Project); Project = from[^1]; from.RemoveAt(from.Count - 1); }
+    JsonObject? current;
+    byte[]? suspended;
+    public string Name { get; private set; }
+    public JsonObject Project => current ?? Unpack(suspended!);
+    readonly List<byte[]> undo = [], redo = [];
+    public bool CanUndo => undo.Count > 0;
+    public bool CanRedo => redo.Count > 0;
+    public EditSession(JsonObject project)
+    {
+        Contract.Validate(project);
+        current = project.Copy();
+        Name = project.S("name");
+    }
+    static byte[] Pack(JsonObject value)
+    {
+        using var buffer = new MemoryStream();
+        using (var compressed = new System.IO.Compression.BrotliStream(buffer, System.IO.Compression.CompressionLevel.Fastest, true))
+            System.Text.Json.JsonSerializer.Serialize(compressed, value);
+        return buffer.ToArray();
+    }
+    static JsonObject Unpack(byte[] data)
+    {
+        using var buffer = new MemoryStream(data);
+        using var stream = new System.IO.Compression.BrotliStream(buffer, System.IO.Compression.CompressionMode.Decompress);
+        return JsonNode.Parse(stream)!.AsObject();
+    }
+    public void Suspend()
+    {
+        if (current == null) return;
+        suspended = Pack(current);
+        current = null;
+    }
+    public void Activate()
+    {
+        current ??= Unpack(suspended!);
+        suspended = null;
+    }
+    public void Apply(Action<JsonObject> change)
+    {
+        Activate();
+        var next = Project.Copy();
+        change(next); Planner.SortDays(next); Contract.Validate(next);
+        if (JsonNode.DeepEquals(next, Project)) return;
+        undo.Add(Pack(Project));
+        if (undo.Count > 40) undo.RemoveAt(0);
+        redo.Clear(); current = next; Name = next.S("name");
+    }
+    public void History(bool back)
+    {
+        var from = back ? undo : redo;
+        var to = back ? redo : undo;
+        if (from.Count == 0) return;
+        var restored = Unpack(from[^1]);
+        to.Add(suspended ?? Pack(Project));
+        current = restored; suspended = null; Name = restored.S("name");
+        from.RemoveAt(from.Count - 1);
+    }
 }

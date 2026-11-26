@@ -5,7 +5,14 @@ using Trip.Core;
 
 namespace Trip.App.ViewModels;
 
-public record ProjectLink(string Id, string Name, bool Active, bool Missing);
+public sealed class ProjectLink(string id, string name, bool active, bool missing) : ObservableObject
+{
+    public string Id { get; } = id;
+    public string Name { get; } = name;
+    public bool Missing { get; } = missing;
+    bool selected = active;
+    public bool Active { get => selected; set => SetProperty(ref selected, value); }
+}
 public sealed class FolderGroup : ObservableObject
 {
     public string? Id { get; init; }
@@ -16,7 +23,18 @@ public sealed class FolderGroup : ObservableObject
 }
 public sealed class DayLink(string id, string date, string city, string label) : ObservableObject
 {
-    public string Id { get; } = id; public string Date { get; } = date; public string City { get; } = city; public string Label { get; } = label;
+    string dayId = id, dayDate = date, dayCity = city, dayLabel = label;
+    public string Id => dayId;
+    public string Date => dayDate;
+    public string City => dayCity;
+    public string Label => dayLabel;
+    public void Update(DayLink next)
+    {
+        SetProperty(ref dayId, next.Id, nameof(Id));
+        SetProperty(ref dayDate, next.Date, nameof(Date));
+        SetProperty(ref dayCity, next.City, nameof(City));
+        SetProperty(ref dayLabel, next.Label, nameof(Label));
+    }
     bool active; public bool Active { get => active; set => SetProperty(ref active, value); }
 }
 public sealed class CheckRow : ObservableObject

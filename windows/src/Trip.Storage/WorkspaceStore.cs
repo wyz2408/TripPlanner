@@ -29,6 +29,14 @@ public sealed class WorkspaceStore
     readonly Dictionary<string, JsonObject> projects = [];
     bool blocked;
     public Workspace State { get; private set; } = new();
+    bool sessionOwnsProjects;
+    public IEnumerable<JsonObject> TakeLoadedProjects()
+    {
+        sessionOwnsProjects = true;
+        var ids = projects.Keys.ToArray();
+        foreach (string id in ids)
+            if (projects.Remove(id, out var loaded)) yield return loaded;
+    }
     public IReadOnlyDictionary<string, JsonObject> Projects => projects;
     public string IndexPath => Path.Combine(dataRoot, "workspace.json");
     public string TutorialMarkerPath => Path.Combine(dataRoot, "tutorial-completed");
@@ -156,7 +164,7 @@ public sealed class WorkspaceStore
     public async Task PersistWorkspace() { await gate.WaitAsync(); try { await Persist(); } finally { gate.Release(); } }
     public async Task<JsonObject> Open(string path)
     {
-        await gate.WaitAsync(); try { Contract.Require(!blocked, "工作区损坏，请先修复工作区索引。"); path = Path.GetFullPath(path); var data = await ReadFile(path); var id = data.Project.S("id"); var old = State.Records.Find(r => r.Id == id); State.Records.RemoveAll(r => r.Id == id); State.Records.Add(new(id, path, old?.FolderId)); State.ActiveId = id; projects[id] = data.Project; fingerprints[id] = data.Hash; await Persist(); await Remember(data.Project, Contract.Write(data.Project), "open"); return data.Project.Copy(); } finally { gate.Release(); }
+        await gate.WaitAsync(); try { Contract.Require(!blocked, "工作区损坏，请先修复工作区索引。"); path = Path.GetFullPath(path); var data = await ReadFile(path); var id = data.Project.S("id"); var old = State.Records.Find(r => r.Id == id); State.Records.RemoveAll(r => r.Id == id); State.Records.Add(new(id, path, old?.FolderId)); State.ActiveId = id; if (!sessionOwnsProjects) projects[id] = data.Project; fingerprints[id] = data.Hash; await Persist(); await Remember(data.Project, Contract.Write(data.Project), "open"); return data.Project.Copy(); } finally { gate.Release(); }
     }
     // Imports a Windows package: the project gets a new file in the projects folder, plus its attachments and
     // history. A project already in this workspace is imported as a copy with new ids (attachments follow).
@@ -198,7 +206,7 @@ public sealed class WorkspaceStore
                 Contract.Require(File.Exists(target), "项目文件已移动或删除，请另存项目。"); Contract.Require(fingerprints.TryGetValue(id, out var hash) && Hash(await File.ReadAllBytesAsync(target)) == hash, "项目文件已被外部修改，请重新打开或另存项目。");
             }
             else if (File.Exists(target)) Contract.Require(overwriteConfirmed, "目标文件已存在，需要确认覆盖。");
-            await AtomicWrite(target, raw); projects[id] = snapshot; fingerprints[id] = Hash(Encoding.UTF8.GetBytes(raw)); State.Records.RemoveAll(r => r.Id == id); State.Records.Add(new(id, target, old?.FolderId ?? folderId)); State.ActiveId ??= id; await Persist(); await Remember(snapshot, raw, "auto");
+            await AtomicWrite(target, raw); if (!sessionOwnsProjects) projects[id] = snapshot; fingerprints[id] = Hash(Encoding.UTF8.GetBytes(raw)); State.Records.RemoveAll(r => r.Id == id); State.Records.Add(new(id, target, old?.FolderId ?? folderId)); State.ActiveId ??= id; await Persist(); await Remember(snapshot, raw, "auto");
         }
         finally { gate.Release(); }
     }

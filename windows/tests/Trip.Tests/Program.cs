@@ -18,6 +18,13 @@ internal static class Program
         try { Run().GetAwaiter().GetResult(); if (!pdfOnly) FeatureTests.Run(Contract.Read(File.ReadAllText(Path.Combine(root, "reference", "handoff", "杭州三日示例.trip"))), output, Test, TestAsync).GetAwaiter().GetResult(); UiTests.Run(root, Test); } catch (Exception e) { Console.WriteLine("FATAL " + e); failed++; }
         Console.WriteLine($"RESULT: {passed} passed, {failed} failed"); return failed == 0 ? 0 : 1;
     }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static WeakReference SuspendDocument(EditSession session)
+    {
+        var reference = new WeakReference(session.Project);
+        session.Suspend();
+        return reference;
+    }
     static void Check(bool value, string message = "断言失败") { if (!value) throw new Exception(message); }
     static void Reject(Action action, string? text = null) { try { action(); } catch (InvalidDataException e) { if (text != null) Check(e.Message.Contains(text), e.Message); return; } throw new Exception("应该拒绝此数据"); }
     static async Task RejectAsync(Func<Task> action, string? text = null) { try { await action(); } catch (Exception e) when (e is InvalidDataException or IOException) { if (text != null) Check(e.Message.Contains(text), e.Message); return; } throw new Exception("应该拒绝此操作"); }
@@ -113,6 +120,19 @@ internal static class Program
         await TestAsync("文件保存重开、修改、外部冲突与另存恢复", async () => { var dir = Path.Combine(output, "storage-" + Guid.NewGuid().ToString("N")); var store = new WorkspaceStore(dir, Path.Combine(dir, "projects")); await store.Save(p); var record = store.State.Records.Single(); var bytes = File.ReadAllBytes(record.Path); Check(bytes[0] != '\u00ef'); var again = new WorkspaceStore(dir, Path.Combine(dir, "projects")); await again.Load(); Check(again.Projects.Count == 1); var c = p.Copy(); c["notes"] = "新备注"; await again.Save(c); await File.AppendAllTextAsync(record.Path, " "); c["notes"] = "未保存"; await RejectAsync(() => again.Save(c), "外部修改"); var external = await File.ReadAllTextAsync(record.Path); var target = Path.Combine(dir, "另存.trip"); await again.Save(c, saveAs: target); Check((await File.ReadAllTextAsync(record.Path)) == external); Check(Contract.Read(await File.ReadAllTextAsync(target)).S("notes") == "未保存"); await again.Delete(c.S("id"), f => File.Move(f, f + ".recycled")); Check(File.Exists(target + ".recycled") && again.State.Records.Count == 0); Check(!Directory.EnumerateFiles(dir, "*.tmp", SearchOption.AllDirectories).Any()); });
         await TestAsync("损坏工作区保持原件并禁止覆盖", async () => { var dir = Path.Combine(output, "broken-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir); try { await File.WriteAllTextAsync(Path.Combine(dir, "workspace.json"), "broken"); var store = new WorkspaceStore(dir, dir); await RejectAsync(() => store.Load(), "损坏"); await RejectAsync(() => store.Save(p), "损坏"); Check(await File.ReadAllTextAsync(store.IndexPath) == "broken"); } finally { Directory.Delete(dir, true); } });
         await TestAsync("错误扩展名拒绝及保存覆盖确认", async () => { var dir = Path.Combine(output, "ext-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir); var store = new WorkspaceStore(dir, dir); var path = Path.Combine(dir, "bad.txt"); await File.WriteAllTextAsync(path, Contract.Write(p)); await RejectAsync(() => store.Open(path), ".trip"); var existing = Path.Combine(dir, "existing.trip"); await File.WriteAllTextAsync(existing, "原文件"); await RejectAsync(() => store.Save(p, saveAs: existing), "确认覆盖"); Check(await File.ReadAllTextAsync(existing) == "原文件"); });
+        Test("挂起项目释放文档并保留修改及撤销历史", () =>
+        {
+            var session = new EditSession(sample);
+            session.Apply(p => p["name"] = "修改后");
+            var reference = SuspendDocument(session);
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            Check(!reference.IsAlive);
+            Check(session.Name == "修改后");
+            session.Activate();
+            Check(session.Project.S("name") == "修改后");
+            session.History(true); Check(session.Name == sample.S("name"));
+            session.History(false); Check(session.Name == "修改后");
+        });
         Test("三类PDF实际生成及页边界", () => { Check(ExportService.Modes.Keys.ToHashSet().SetEquals(["itinerary", "overview", "budget"])); foreach (var mode in ExportService.Modes.Keys) { var layout = ExportService.Layout(sample, new(mode), sample.A("days")[0]!.S("id")); Check(layout.Pages.Count > 0); Check(mode == "itinerary" ? layout.Height > layout.Width : layout.Width > layout.Height); foreach (var pg in layout.Pages) foreach (var run in pg.Runs) Check(run.X >= 0 && run.Y >= 0 && run.Y + run.Size < layout.Height, "文字越界"); ExportService.Save(layout, Path.Combine(output, mode + ".pdf")); Check(new FileInfo(Path.Combine(output, mode + ".pdf")).Length > 10000); } });
         Test("PDF分页标题与模块内容保留", () =>
         {
@@ -158,11 +178,16 @@ internal static class Program
             using var gfx = PdfSharp.Drawing.XGraphics.FromPdfPage(document.AddPage());
             var fares = layout.Pages.SelectMany(pg => pg.Runs).Where(r => r.Text.StartsWith("金额：CNY 20.00") || r.Text.StartsWith("金额：CNY 8.00")).Take(2).ToArray();
             Check(fares.Length == 2, "分程金额和标签没有一起输出");
-            double RightEdge(PrintRun r) => r.X + gfx.MeasureString(r.Text, new PdfSharp.Drawing.XFont("Microsoft YaHei", r.Size)).Width;
+            var transferPage = layout.Pages.Single(pg => pg.Runs.Contains(fares[0]));
+            var secondLeg = transferPage.Runs.First(r => r.Text == "第2程");
+            Check(fares[0].Y < secondLeg.Y && secondLeg.Y < fares[1].Y, "分程金额应紧跟对应路段");
+            foreach (var fare in fares)
+                Check(transferPage.Boxes.Any(b => b.Height == 1 && b.Fill == "#6F869E" && b.Width > 100 && b.Y < fare.Y && fare.Y - b.Y < 12), "分程金额上方缺少分隔线");
+            double RightEdge(PrintRun r) => r.X + gfx.MeasureString(r.Text, new PdfSharp.Drawing.XFont(ExportService.FontFamily, r.Size)).Width;
             Check(Math.Abs(RightEdge(fares[0]) - RightEdge(fares[1])) < .01, "分程金额未按同一右边界对齐");
             foreach (var page in layout.Pages) foreach (var run in page.Runs)
             {
-                var font = new PdfSharp.Drawing.XFont("Microsoft YaHei", run.Size, run.Bold ? PdfSharp.Drawing.XFontStyleEx.Bold : PdfSharp.Drawing.XFontStyleEx.Regular);
+                var font = new PdfSharp.Drawing.XFont(ExportService.FontFamily, run.Size, run.Bold ? PdfSharp.Drawing.XFontStyleEx.Bold : PdfSharp.Drawing.XFontStyleEx.Regular);
                 Check(run.X + gfx.MeasureString(run.Text, font).Width <= layout.Width - 30, "文字越过右页边距：" + run.Text);
             }
             ExportService.Save(layout, Path.Combine(output, "pdf-layout-stress.pdf"));

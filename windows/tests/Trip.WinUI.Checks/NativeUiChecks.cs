@@ -19,6 +19,107 @@ namespace Trip.WinUI.Checks;
 // This mode is compiled only in Debug; it never loads the normal user's workspace.
 public static class NativeUiChecks
 {
+    public static async Task RunPreviewLifetime(string output)
+    {
+        var vm = App.Main.ViewModel;
+        var results = new List<string>();
+        var retired = new List<WeakReference>();
+        var retiredWorkers = new List<System.Diagnostics.Process>();
+        void Sample(string stage)
+        {
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            results.Add($"{stage}: private={process.PrivateMemorySize64 / 1048576} MiB working={process.WorkingSet64 / 1048576} MiB managed={GC.GetTotalMemory(false) / 1048576} MiB");
+        }
+        async Task PreviewOnce(int round)
+        {
+            var snapshot = vm.Project!.Copy();
+            var page = new PdfPage(snapshot, vm.Day!.S("id"), App.Main.CloseUtility);
+            retired.Add(new WeakReference(snapshot)); retired.Add(new WeakReference(page));
+            App.Main.OpenUtility(page);
+            for (int i = 0; i < 150 && !page.IsReady; i++) await Task.Delay(100);
+            var mode = All<ClickComboBox>(page).Single();
+            foreach (var key in new[] { "itinerary", "overview", "budget", "itinerary" })
+            {
+                mode.SelectedValue = key;
+                for (int i = 0; i < 150 && !page.IsReady; i++) await Task.Delay(100);
+                if (!page.IsReady || page.PreviewPageCount == 0) throw new Exception("预览未就绪");
+                for (int i = 0; i < 100 && !All<Image>(page).Any(image => image.Source is SoftwareBitmapSource); i++) await Task.Delay(50);
+                if (!All<Image>(page).Any(image => image.Source is SoftwareBitmapSource)) throw new Exception("预览页图像未显示");
+                if (retiredWorkers.Any(p => !p.HasExited)) throw new Exception("上一文档的渲染进程仍在运行");
+                var renderer = System.Diagnostics.Process.GetProcessById(page.WorkerId!.Value);
+                results.Add($"renderer private={renderer.PrivateMemorySize64 / 1048576} MiB");
+                retiredWorkers.Add(renderer);
+                Sample($"preview {round} {key}");
+            }
+            App.Main.CloseUtility();
+        }
+        async Task InterruptPreview()
+        {
+            var page = new PdfPage(vm.Project!.Copy(), vm.Day!.S("id"), App.Main.CloseUtility);
+            retired.Add(new WeakReference(page));
+            App.Main.OpenUtility(page);
+            for (int i = 0; i < 200 && page.WorkerId == null; i++) await Task.Delay(10);
+            using var first = System.Diagnostics.Process.GetProcessById(page.WorkerId ?? throw new Exception("预览进程未启动"));
+            var mode = All<ClickComboBox>(page).Single();
+            mode.SelectedValue = "overview";
+            mode.SelectedValue = "budget";
+            for (int i = 0; i < 200 && page.WorkerId == null; i++) await Task.Delay(10);
+            using var last = System.Diagnostics.Process.GetProcessById(page.WorkerId ?? throw new Exception("切换后未启动预览"));
+            App.Main.CloseUtility();
+            await Task.Delay(700);
+            if (!first.HasExited || !last.HasExited) throw new Exception("中断生成后仍有渲染进程运行");
+            results.Add("PASS 快速切换类型并在生成中退出");
+        }
+        try
+        {
+            for (int i = 0; i < 300 && !App.Main.PdfWarmupReady; i++) await Task.Delay(20);
+            if (!App.Main.PdfWarmupReady) throw new Exception("默认首页未预生成");
+            var export = All<Button>(App.Main.RootElement).Single(b => Equals(b.Tag, "pdf"));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(export).GetPattern(PatternInterface.Invoke)).Invoke();
+            PdfPage? warmed = null;
+            for (int i = 0; i < 200; i++)
+            {
+                warmed = All<PdfPage>(App.Main.RootElement).FirstOrDefault();
+                if (warmed != null && All<Image>(warmed).Any(image => image.Source is SoftwareBitmapSource)) break;
+                await Task.Delay(10);
+            }
+            if (warmed == null || !All<Image>(warmed).Any(image => image.Source is SoftwareBitmapSource))
+                throw new Exception("预生成首页未显示");
+            results.Add($"PASS 预生成首页点击到图像 {clock.ElapsedMilliseconds} ms");
+            retiredWorkers.Add(System.Diagnostics.Process.GetProcessById(warmed.WorkerId!.Value));
+            App.Main.CloseUtility();
+            await Task.Delay(500);
+            if (!retiredWorkers[0].HasExited) throw new Exception("预生成的渲染进程未退出");
+
+            var first = vm.Project!.S("id");
+            await vm.Execute("project-copy|" + first);
+            var second = vm.Project!.S("id");
+            if (second == first) throw new Exception("测试副本未创建");
+            for (int i = 0; i < 100; i++)
+            {
+                await vm.Execute("project|" + (i % 2 == 0 ? first : second));
+                await Task.Delay(80);
+                if (i % 5 == 4) Sample($"project {i+1}");
+            }
+            for (int i = 1; i <= 10; i++)
+            {
+                await PreviewOnce(i);
+                await Task.Delay(500);
+                if (retiredWorkers.Any(p => !p.HasExited)) throw new Exception("关闭预览后渲染进程仍在运行");
+                Sample($"closed {i}");
+            }
+            await InterruptPreview();
+            await Task.Delay(150);
+            // Measure normal operation first. Only the separate reachability check forces a collection.
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            if (retired.Any(r => r.IsAlive)) throw new Exception("关闭后仍保留预览页或项目快照");
+            Sample("PASS");
+        }
+        catch (Exception e) { results.Add("FAIL " + e); }
+        finally { foreach (var renderer in retiredWorkers) renderer.Dispose(); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "preview-memory.txt"), results);
+    }
     public static async Task RunBudgetRevision(string output)
     {
         var results = new List<string>();

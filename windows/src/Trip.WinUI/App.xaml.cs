@@ -1,4 +1,4 @@
-﻿using System.IO.Pipes;
+using System.IO.Pipes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Trip.App.Services;
@@ -32,10 +32,12 @@ public partial class App : Application
             await Main.ViewModel.Initialize(Path.Combine(output, "sample.trip"));
             if (arguments.Contains("--hover-probe")) Trip.WinUI.Checks.NativeUiChecks.StartHoverProbe(output);
             else if (arguments.Contains("--pdf-hover-only")) await Trip.WinUI.Checks.NativeUiChecks.RunPdfHover(output);
+            else if (arguments.Contains("--drop-scroll")) await Main.VerifyDropViewport(output);
             else if (arguments.Contains("--polish-only")) await Trip.WinUI.Checks.NativeUiChecks.RunPolish(output);
             else if (arguments.Contains("--hover-only")) await Trip.WinUI.Checks.NativeUiChecks.RunHoverRegression(output);
             else if (arguments.Contains("--interaction-only")) await Trip.WinUI.Checks.NativeUiChecks.RunInteractions(output);
             else if (arguments.Contains("--tutorial-only")) await Trip.WinUI.Checks.NativeUiChecks.RunTutorial(output);
+            else if (arguments.Contains("--preview-memory")) await Trip.WinUI.Checks.NativeUiChecks.RunPreviewLifetime(output);
             else if (arguments.Contains("--budget-revision")) await Trip.WinUI.Checks.NativeUiChecks.RunBudgetRevision(output);
             else if (arguments.Contains("--forms-only")) await Trip.WinUI.Checks.NativeUiChecks.RunForms(output);
             else if (arguments.Contains("--features-only")) await Trip.WinUI.Checks.NativeUiChecks.RunFeatures(output);

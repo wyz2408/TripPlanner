@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -26,6 +26,8 @@ public sealed class LocalData
     readonly string root;
     readonly SemaphoreSlim gate = new(1, 1);
     readonly Dictionary<string, ProjectExtras> cache = [];
+    string? writing;
+    const int CacheLimit = 4;
     readonly Action<string> recycle;
     internal static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     public LocalData(string dataRoot, Action<string>? recycle = null)
@@ -66,9 +68,11 @@ public sealed class LocalData
                 File.Move(path, path + "." + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + ".bad", true); extras = new();
             }
         }
-        cache[projectId] = extras; return extras;
+        if (cache.Count >= CacheLimit)
+            cache.Remove(cache.Keys.First(id => id != writing));
+        cache[projectId] = extras;
+        return extras;
     }
-    Task Persist(string projectId) => WorkspaceStore.AtomicWrite(ExtrasPath(projectId), JsonSerializer.Serialize(Load(projectId), Options));
 
     // Synchronous snapshots for UI refreshes; the cache is only changed under the gate.
     public IReadOnlyList<Attachment> Attachments(string projectId, string itemId) { lock (cache) return Load(projectId).Attachments.TryGetValue(itemId, out var list) ? [.. list] : []; }
@@ -77,7 +81,29 @@ public sealed class LocalData
 
     async Task Change(string projectId, Action<ProjectExtras> change)
     {
-        await gate.WaitAsync(); try { lock (cache) change(Load(projectId)); await Persist(projectId); } finally { gate.Release(); }
+        await gate.WaitAsync();
+        try
+        {
+            string raw;
+            lock (cache)
+            {
+                writing = projectId;
+                var extras = Load(projectId);
+                change(extras);
+                raw = JsonSerializer.Serialize(extras, Options);
+            }
+            await WorkspaceStore.AtomicWrite(ExtrasPath(projectId), raw);
+        }
+        catch
+        {
+            lock (cache) cache.Remove(projectId);
+            throw;
+        }
+        finally
+        {
+            lock (cache) writing = null;
+            gate.Release();
+        }
     }
     public Task SaveRates(string projectId, RateInfo info) => Change(projectId, e => e.Rates = info);
 

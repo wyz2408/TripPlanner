@@ -23,9 +23,43 @@ public sealed partial class MainWindow : Window
     bool closing, motionQueued, resetTimelineScroll, removalMotionQueued;
     string lastAnimatedView = "", lastAnimatedDay = "";
 
+    readonly Microsoft.UI.Dispatching.DispatcherQueueTimer pdfIdle;
+    WeakReference<System.Text.Json.Nodes.JsonObject>? pdfSnapshot;
+    PdfPage.WarmPreview? warmPdf;
+
+#if DEBUG
+    internal bool PdfWarmupReady => warmPdf?.FirstImage.IsCompletedSuccessfully == true && warmPdf.FirstImage.Result != null;
+#endif
+
+    void QueuePdfWarmup()
+    {
+        var project = ViewModel.Project;
+        if (pdfSnapshot?.TryGetTarget(out var previous) == true && ReferenceEquals(previous, project)) return;
+        pdfIdle.Stop();
+        warmPdf?.Dispose();
+        warmPdf = null;
+        pdfSnapshot = project == null ? null : new(project);
+        if (project != null && UtilityHost.Content is not PdfPage) pdfIdle.Start();
+    }
+
+    void PreparePdfWhenIdle()
+    {
+        if (closing || UtilityHost.Content is PdfPage || ViewModel.Project is not { } project) return;
+        try { warmPdf = new PdfPage.WarmPreview(project.Copy()); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            // Opening the export page can retry and show the error if generation still fails.
+        }
+    }
+
     public MainWindow(MainViewModel vm)
     {
-        ViewModel = vm; InitializeComponent(); Root.DataContext = vm; PaneContent.DataContext = vm; Title = "旅行规划"; AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico")); TitleIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"))); SystemBackdrop = new DesktopAcrylicBackdrop(); ExtendsContentIntoTitleBar = true; SetTitleBar(TitleDrag); var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        ViewModel = vm; InitializeComponent();
+        pdfIdle = DispatcherQueue.CreateTimer();
+        pdfIdle.IsRepeating = false;
+        pdfIdle.Interval = TimeSpan.FromMilliseconds(650);
+        pdfIdle.Tick += (_, _) => PreparePdfWhenIdle();
+         Root.DataContext = vm; PaneContent.DataContext = vm; Title = "旅行规划"; AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico")); TitleIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"))); SystemBackdrop = new DesktopAcrylicBackdrop(); ExtendsContentIntoTitleBar = true; SetTitleBar(TitleDrag); var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         int width = (int)(area.Width * .88), height = (int)(area.Height * .88);
         AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height)); AppWindow.Closing += OnClosing;
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -35,7 +69,7 @@ public sealed partial class MainWindow : Window
             presenter.PreferredMinimumWidth = Math.Min((int)(880 * scale), area.Width); presenter.PreferredMinimumHeight = Math.Min((int)(580 * scale), area.Height);
         } Root.ActualThemeChanged += (_, _) => UpdateTitleBar(); vm.PropertyChanged += OnChanged; Root.KeyDown += OnKey;
         InitializeDragging(); InitializeSearch(); Root.AllowDrop = true; Root.Drop += OnFiles; Root.DragOver += (_, e) => { if (e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = DataPackageOperation.Copy; }; UpdateUi();
-        Closed += (_, _) => { StopTutorialTracking(); tutorialGuide?.Dispose(); };
+        Closed += (_, _) => { pdfIdle.Stop(); warmPdf?.Dispose(); (UtilityHost.Content as PdfPage)?.Dispose(); StopTutorialTracking(); tutorialGuide?.Dispose(); };
         vm.Items.CollectionChanged += (_, e) =>
         {
             if (!IsDragging && !removalMotionQueued && lastAnimatedDay == (ViewModel.Day?.S("id") ?? "") && e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Remove)
@@ -82,6 +116,7 @@ public sealed partial class MainWindow : Window
     public void Report(string message) { ViewModel.Notice = message; }
     void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(ViewModel.Title)) QueuePdfWarmup();
         if (e.PropertyName == nameof(ViewModel.Notice)) UpdateToast();
         if (e.PropertyName == nameof(ViewModel.DayNotes)) UpdateDayNotes();
         if (e.PropertyName is nameof(ViewModel.View) or nameof(ViewModel.HasProject) or nameof(ViewModel.Title) or nameof(ViewModel.SidebarVisible)) UpdateUi();
@@ -174,9 +209,9 @@ public sealed partial class MainWindow : Window
     ElementTheme? surfacesTheme;
     void RefreshThemeSurfacesIfChanged() { if (surfacesTheme == Root.ActualTheme) return; surfacesTheme = Root.ActualTheme; RefreshThemeSurfaces(Root); }
     public void UpdateTitleBar() { surfacesTheme = Root.ActualTheme; RefreshThemeSurfaces(Root); foreach (var row in ViewModel.Items) if (Modules.ContainerFromItem(row) is FrameworkElement container && Descendant<Grid>(container) is Grid grid) SizeModule(grid);  if (!AppWindowTitleBar.IsCustomizationSupported()) return; AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall; AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonForegroundColor = Root.ActualTheme == ElementTheme.Dark ? Colors.White : Colors.Black; }
-    async void OnAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action }) { if (action == "pdf" && ViewModel.Project != null) { OpenUtility(new PdfPage(ViewModel.Project.Copy(), ViewModel.Day?.S("id") ?? "", CloseUtility)); return; } if (action is "new" or "open") CloseUtility(); await ViewModel.Execute(action); } }
+    async void OnAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action }) { if (action == "pdf" && ViewModel.Project != null) { pdfIdle.Stop(); var prepared = warmPdf; warmPdf = null; OpenUtility(new PdfPage(ViewModel.Project.Copy(), ViewModel.Day?.S("id") ?? "", CloseUtility, prepared)); return; } if (action is "new" or "open") CloseUtility(); await ViewModel.Execute(action); } }
     int utilityRevision;
-    public void OpenUtility(UIElement page) { utilityRevision++; if (UtilityHost.Content is IDisposable old) old.Dispose(); UtilityHost.Content = page; UtilityHost.Visibility = Visibility.Visible; EditorHost.Visibility = Visibility.Collapsed; Motion.Enter(page); tutorialGuide?.PreviewChanged(page is PdfPage); }
+    public void OpenUtility(UIElement page) { pdfIdle.Stop(); warmPdf?.Dispose(); warmPdf = null; utilityRevision++; if (UtilityHost.Content is IDisposable old) old.Dispose(); UtilityHost.Content = page; UtilityHost.Visibility = Visibility.Visible; EditorHost.Visibility = Visibility.Collapsed; Motion.Enter(page); tutorialGuide?.PreviewChanged(page is PdfPage); }
     public async void CloseUtility()
     {
         if (UtilityHost.Content == null) return;

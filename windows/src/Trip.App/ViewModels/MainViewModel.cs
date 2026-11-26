@@ -34,7 +34,16 @@ public sealed class MainViewModel : ObservableObject
     public string DayNotes => Day?.S("notes") ?? "";
     public bool BudgetEnabled => Project?.Features().B("budget") ?? false;
     public bool CanUndo => session?.CanUndo ?? false; public bool CanRedo => session?.CanRedo ?? false;
-    public string View { get => view; set { SetProperty(ref view, value); } }
+    bool budgetDirty = true;
+    public string View
+    {
+        get => view;
+        set
+        {
+            if (value == "budget" && budgetDirty) RefreshBudget();
+            SetProperty(ref view, value);
+        }
+    }
     string saveStatusText = "已保存";
     public string SaveStatusText { get => saveStatusText; private set => SetProperty(ref saveStatusText, value); }
     public string Status
@@ -88,10 +97,10 @@ public sealed class MainViewModel : ObservableObject
     public MainViewModel(WorkspaceStore store, Dialogs dialogs) { this.store = store; this.dialogs = dialogs; ActionCommand = new AsyncRelayCommand<string>(Execute); }
     public async Task Initialize(string? path)
     {
-        try { var notices = await store.Load(); foreach (var (id, loaded) in store.Projects) { var p = await MoveLegacyBookings(loaded); sessions[id] = new(p); try { await store.Local.Prune(p); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } } SidebarVisible = !store.State.SidebarCollapsed; ThemeService.Apply(store.State.Theme); if (path != null) await OpenPath(path); else SelectProject(store.State.ActiveId ?? sessions.Keys.FirstOrDefault()); Notice = string.Join("\n", notices); Refresh(); }
+        try { var notices = await store.Load(); foreach (var loaded in store.TakeLoadedProjects()) { var p = await MoveLegacyBookings(loaded); var loadedSession = new EditSession(p); loadedSession.Suspend(); sessions[p.S("id")] = loadedSession; try { await store.Local.Prune(p); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } } SidebarVisible = !store.State.SidebarCollapsed; ThemeService.Apply(store.State.Theme); if (path != null) await OpenPath(path); else SelectProject(store.State.ActiveId ?? sessions.Keys.FirstOrDefault()); Notice = string.Join("\n", notices); Refresh(); }
         catch (Exception e) { Notice = e.Message; Refresh(); }
     }
-    void SelectProject(string? id) { session = id != null && sessions.TryGetValue(id, out var s) ? s : null; activeDay = Project?.A("days").FirstOrDefault()?.S("id") ?? ""; selectedItem = ""; view = "itinerary"; store.State.ActiveId = id; Refresh(); }
+    void SelectProject(string? id) { session?.Suspend(); session = id != null && sessions.TryGetValue(id, out var s) ? s : null; session?.Activate(); activeDay = Project?.A("days").FirstOrDefault()?.S("id") ?? ""; selectedItem = ""; view = "itinerary"; store.State.ActiveId = id; Refresh(); }
     // Booking text that the previous version kept locally moves into the project file (.trip v5).
     async Task<JsonObject> MoveLegacyBookings(JsonObject project)
     {
@@ -127,17 +136,24 @@ public sealed class MainViewModel : ObservableObject
         var links = store.State.Records.Select(r =>
         {
             bool exists = sessions.TryGetValue(r.Id, out var state);
-            return new ProjectLink(r.Id, exists ? state!.Project.S("name") : Path.GetFileNameWithoutExtension(r.Path) + "（无法读取）", Project?.S("id") == r.Id, !exists);
+            return new ProjectLink(r.Id, exists ? state!.Name : Path.GetFileNameWithoutExtension(r.Path) + "（无法读取）", Project?.S("id") == r.Id, !exists);
         }).ToList();
-        if (Groups.Count == 0 || !links.SequenceEqual(Projects))
+        if (Groups.Count == 0 || Projects.Count != links.Count ||
+            Projects.Where((row, i) => row.Id != links[i].Id || row.Name != links[i].Name || row.Missing != links[i].Missing).Any())
         {
             Groups.Clear(); Projects.Clear(); var flat = new FolderGroup { Name = "项目" };
             foreach (var link in links) { Projects.Add(link); flat.Projects.Add(link); }
             Groups.Add(flat);
         }
+        else
+            for (int i = 0; i < links.Count; i++) Projects[i].Active = links[i].Active;
         var days = Project?.A("days").Objects().Select(d => new DayLink(d.S("id"), d.S("date"), d.S("city"), $"DAY {Planner.DayNumber(Project, d)} · {d.S("date")[5..]}")).ToList() ?? [];
-        static (string, string, string, string) Key(DayLink d) => (d.Id, d.Date, d.City, d.Label);
-        if (!days.Select(Key).SequenceEqual(Days.Select(Key))) { Days.Clear(); foreach (var d in days) Days.Add(d); }
+        for (int i = 0; i < days.Count; i++)
+        {
+            if (i < Days.Count) Days[i].Update(days[i]);
+            else Days.Add(days[i]);
+        }
+        while (Days.Count > days.Count) Days.RemoveAt(Days.Count - 1);
         if (!Days.Any(d => d.Id == activeDay)) activeDay = Days.FirstOrDefault()?.Id ?? ""; SelectedDay = Days.FirstOrDefault(d => d.Id == activeDay); loading = false; if (!BudgetEnabled && view == "budget") view = "itinerary";
         foreach (var name in new[] { nameof(Title), nameof(Description), nameof(HasProject), nameof(ProjectNotes), nameof(BudgetEnabled), nameof(CanUndo), nameof(CanRedo), nameof(View) }) OnPropertyChanged(name); RefreshContent();
     }
@@ -166,7 +182,16 @@ public sealed class MainViewModel : ObservableObject
         foreach (var n in new[] { nameof(CanPreviousDay), nameof(CanNextDay), nameof(HasDay), nameof(DayTitle), nameof(DayCaption), nameof(DayNotes) }) OnPropertyChanged(n);
         // Selecting a day changes only its timeline. Project-wide summaries are
         // recalculated after mutations, imports or switching projects instead.
-        if (refreshSummaries) { RefreshBookings(); RefreshBudget(); }
+        if (refreshSummaries)
+        {
+            RefreshBookings();
+            if (view == "budget") RefreshBudget();
+            else if (!budgetDirty)
+            {
+                ClearBudgetRows();
+                budgetDirty = true;
+            }
+        }
     }
     // Rows before i are already in final order, so the match can only be at i or later.
     int IndexOf(string id, int from) { for (int k = from; k < Items.Count; k++) if (Items[k].Id == id) return k; return -1; }
@@ -185,9 +210,13 @@ public sealed class MainViewModel : ObservableObject
     }
     // Module form save: the .trip change first (it may be rejected by validation), then the local attachment list.
     Func<JsonObject, string, Task> SaveWithBooking(BookingDraft draft) => async (b, day) => { var pid = Project!.S("id"); await SaveItem(b, day); await store.Local.SaveAttachments(pid, b.S("id"), draft.Attachments); RefreshContent(); };
+    void ClearBudgetRows()
+    {
+        Categories.Clear(); DailyCosts.Clear(); CostRows.Clear(); BudgetDetails.Clear();
+    }
     void RefreshBudget()
     {
-        Categories.Clear(); DailyCosts.Clear(); CostRows.Clear(); BudgetDetails.Clear(); if (Project == null) return; var p = Project; var rows = Planner.Rows(p); foreach (var r in rows) CostRows.Add(r); var sum = Planner.Sum(p, rows); string Money(decimal? n) => n.HasValue ? $"¥ {n:N2}" : "汇率待填写"; BudgetTotal = Money(sum.Total); BudgetLimit = p.Money()["budget"] == null ? "未设置" : Money(p.Money().N("budget")); BudgetRemaining = p.Money()["budget"] == null || sum.Total == null ? "—" : Money(p.Money().N("budget") - sum.Total); CurrencyTotals = string.Join("     ", sum.Currencies.Select(x => $"{x.Key} {x.Value:N2}")); RateWarning = sum.Missing.Length == 0 ? "" : "缺少 " + string.Join("、", sum.Missing) + " 兑人民币汇率，合计与图表待填写。";
+        budgetDirty = false; ClearBudgetRows(); if (Project == null) return; var p = Project; var rows = Planner.Rows(p); foreach (var r in rows) CostRows.Add(r); var sum = Planner.Sum(p, rows); string Money(decimal? n) => n.HasValue ? $"¥ {n:N2}" : "汇率待填写"; BudgetTotal = Money(sum.Total); BudgetLimit = p.Money()["budget"] == null ? "未设置" : Money(p.Money().N("budget")); BudgetRemaining = p.Money()["budget"] == null || sum.Total == null ? "—" : Money(p.Money().N("budget") - sum.Total); CurrencyTotals = string.Join("     ", sum.Currencies.Select(x => $"{x.Key} {x.Value:N2}")); RateWarning = sum.Missing.Length == 0 ? "" : "缺少 " + string.Join("、", sum.Missing) + " 兑人民币汇率，合计与图表待填写。";
         // Same hue per category as the timeline cards (activity, transport, stay, meal, note, checklist).
         string[] colors = ["#5E9A6E", "#3A78BE", "#8C72B3", "#C0924A", "#7489A6", "#4F978A"]; int i = 0; foreach (var c in Contract.Types.Values) { var t = Planner.Sum(p, rows.Where(r => r.Category == c)); Categories.Add(new(c, t.Total, string.Join("\n", t.Currencies.Select(x => $"{x.Key} {x.Value:N2}")), colors[i++])); }
         foreach (var d in p.A("days").Objects()) { var t = Planner.Sum(p, rows.Where(r => r.Date == d.S("date"))); DailyCosts.Add(new(d.S("date") + " · " + d.S("city"), t.Total, string.Join("\n", t.Currencies.Select(x => $"{x.Key} {x.Value:N2}")), "#3A78BE")); }
@@ -214,7 +243,6 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception e) { Notice = e.Message; RefreshContent(refreshSummaries: false); }
     }
-    void SafeMutation(Action<JsonObject> change) { try { Mutate(change); } catch (Exception e) { Notice = e.Message; Refresh(); } }
     void Changed() { pending[Project!.S("id")] = Project!.Copy(); Status = "未保存 · 正在准备保存"; Refresh(); ScheduleSave(); }
     void ScheduleSave() { debounce?.Cancel(); debounce = new(); var token = debounce.Token; _ = DebounceSave(token); }
     async Task DebounceSave(CancellationToken token) { try { await Task.Delay(300, token); await Flush(); } catch (OperationCanceledException) { } catch (Exception e) { Notice = e.Message; } }
@@ -334,8 +362,31 @@ public sealed class MainViewModel : ObservableObject
     }
     public void Reorder(string id, string? before)
     {
-        // The module's own day, not the selected one: a drop must not depend on selection state being current.
-        SafeMutation(p => { var (day, b) = FindEntry(p, id); var items = day.A("items"); if (before == id) return; items.Remove(b); var target = items.Objects().FirstOrDefault(x => x.S("id") == before); items.Insert(target == null ? items.Count : items.IndexOf(target), b); });
+        if (id == before) return;
+        try
+        {
+            int destination = -1;
+            session!.Apply(p =>
+            {
+                var (day, item) = FindEntry(p, id);
+                var items = day.A("items");
+                items.Remove(item);
+                var target = items.Objects().FirstOrDefault(x => x.S("id") == before);
+                int next = target == null ? items.Count : items.IndexOf(target);
+                items.Insert(next, item);
+                if (day.S("id") == activeDay) destination = next;
+            });
+            // Publish the dragged row's single move before refreshing its button states.
+            // Moving each intervening row separately lets a virtualized list re-anchor repeatedly.
+            int source = IndexOf(id, 0);
+            if (source >= 0 && destination >= 0)
+            {
+                if (source == destination) return;
+                Items.Move(source, destination);
+            }
+            Changed();
+        }
+        catch (Exception error) { Notice = error.Message; Refresh(); }
     }
     public async Task Execute(string? raw)
     {
