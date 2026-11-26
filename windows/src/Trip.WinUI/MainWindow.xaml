@@ -212,7 +212,9 @@
                 </ListView.Header>
                 <ListView.ItemsPanel>
                   <ItemsPanelTemplate>
-                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepScrollOffset" CacheLength="0.5" />
+                    <!-- Keep the active day measured while cards translate beyond the viewport.
+                         Virtualized containers can be recycled during drag preview. -->
+                    <StackPanel />
                   </ItemsPanelTemplate>
                 </ListView.ItemsPanel>
                 <ListView.ItemContainerStyle>

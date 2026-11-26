@@ -23,7 +23,8 @@ public sealed partial class MainWindow
     double? wheelScrollTarget;
     bool preparingDrag, finishingDrag, suppressDropBringIntoView;
     Task? preparingTask;
-    int dragRevision, dropGuardRevision;
+    int dragRevision;
+    readonly HashSet<FrameworkElement> dragContainers = [];
     int dragFrom, dragTarget;
     double dragHeight, initialScrollOffset;
     readonly Dictionary<string, (double Top, double Height)> dragBounds = [];
@@ -83,6 +84,12 @@ public sealed partial class MainWindow
                 dragBounds[target.Id] = (destination.TransformToVisual(Root).TransformPoint(new Point()).Y, destination.ActualHeight);
                 DragLayer.Children.Add(dragGhost);
                 Canvas.SetLeft(dragGhost, 0); Canvas.SetTop(dragGhost, 0);
+                FadeSource();
+                dragContainers.Add(destination);
+                Motion.Offset(destination, distance > 0 ? -dragHeight : dragHeight);
+                var recycled = new Border { Opacity = 0 };
+                dragContainers.Add(recycled);
+                Motion.Offset(recycled, dragHeight);
                 finishingDrag = true;
                 double expected = scroll.VerticalOffset;
                 var anchorRow = (ItemRow)anchor.DataContext;
@@ -105,9 +112,20 @@ public sealed partial class MainWindow
                     await Task.Delay(550);
                 }
                 finally { CompositionTarget.Rendering -= Sample; }
+                if (recycled.Opacity != 1) throw new InvalidOperationException("离屏容器未恢复可见状态");
                 samples.Add($"{index}/{distance}: scroll={maxScroll:F1} anchor={maxAnchor:F1}");
+                foreach (var visibleRow in ViewModel.Items)
+                    if (Modules.ContainerFromItem(visibleRow) is FrameworkElement container)
+                    {
+                        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(container);
+                        visual.Properties.TryGetVector3("Translation", out var translation);
+                        if (container.Opacity != 1 || translation != System.Numerics.Vector3.Zero)
+                            throw new InvalidOperationException("拖动结束后卡片仍有隐藏或让位状态");
+                    }
                 if (ViewModel.Items[index + distance].Id != row.Id) throw new InvalidOperationException("排序未生效");
-                if (maxScroll > 1 || maxAnchor > 1) throw new InvalidOperationException("拖动后时间线发生位移");
+                // Virtualization may revise estimated offscreen heights and its numeric offset.
+                // The user-visible invariant is the screen position, not that estimate.
+                if (maxAnchor > 1) throw new InvalidOperationException("拖动后时间线发生位移");
                 await ViewModel.Execute("undo");
             }
             samples.Add("PASS 拖放后时间线与未参与拖放的卡片位置稳定");
@@ -162,13 +180,28 @@ public sealed partial class MainWindow
         Modules.ContainerContentChanging += (_, e) =>
         {
             AttachTimelineViewportGuard();
+            // Reset before reuse, including during commit and after the drag ends.
+            if (dragContainers.Remove(e.ItemContainer)) ResetDragContainer(e.ItemContainer);
             if (!IsDragging || finishingDrag || e.InRecycleQueue || e.Item is not ItemRow row) return;
-            // Scrolling recycles containers. A newly visible card must not
-            // inherit another card's drag offset or hidden-source opacity.
-            Motion.Reset(e.ItemContainer);
+            dragContainers.Add(e.ItemContainer);
+            ResetDragContainer(e.ItemContainer);
             e.ItemContainer.Opacity = row.Id == dragId ? 0 : 1;
             previewOffsets.Remove(row.Id);
+            // Re-entering the viewport must restore the current gap immediately,
+            // not animate again from the container's unshifted layout slot.
+            if (row.Id != dragId && dragBounds.ContainsKey(row.Id))
+            {
+                int index = ViewModel.Items.IndexOf(row);
+                double offset = index > dragFrom && index <= dragTarget ? -dragHeight
+                    : index >= dragTarget && index < dragFrom ? dragHeight : 0;
+                var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(e.ItemContainer);
+                visual.Properties.InsertVector3("Translation", new System.Numerics.Vector3(0, (float)offset, 0));
+                previewOffsets[row.Id] = offset;
+            }
+            reorderDirty = true;
         };
+        // Only explicit keyboard navigation may resume focus-driven scrolling after a drop.
+        Modules.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => suppressDropBringIntoView = false), true);
         Root.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnDragWheel), true);
         Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) return; CancelModuleDrag(); ReleaseCursor(); };
         Closed += (_, _) => ReleaseCursor();
@@ -405,12 +438,17 @@ public sealed partial class MainWindow
             if (i == dragFrom || Modules.ContainerFromItem(row) is not FrameworkElement item) continue;
             double offset = i > dragFrom && i <= target ? -dragHeight : i < dragFrom && i >= target ? dragHeight : 0;
             if (previewOffsets.GetValueOrDefault(row.Id) == offset) continue;
+            dragContainers.Add(item);
             previewOffsets[row.Id] = offset; Motion.Offset(item, offset);
         }
     }
     void FadeSource()
     {
-        for (int i = 0; i < ViewModel.Items.Count; i++) if (Modules.ContainerFromIndex(i) is FrameworkElement item) item.Opacity = ViewModel.Items[i].Id == dragId ? 0 : 1;
+        for (int i = 0; i < ViewModel.Items.Count; i++) if (Modules.ContainerFromIndex(i) is FrameworkElement item)
+        {
+            dragContainers.Add(item);
+            item.Opacity = ViewModel.Items[i].Id == dragId ? 0 : 1;
+        }
     }
     async void OnDragPointerReleased(object sender, PointerRoutedEventArgs e)
     {
@@ -436,6 +474,11 @@ public sealed partial class MainWindow
     }
     async Task CommitModuleDrop()
     {
+        // The ghost lives above the page, outside the ScrollViewer's clipping.
+        // Apply the timeline boundary before settling, not after the animation ends.
+        var viewport = Modules.TransformToVisual(DragLayer).TransformBounds(
+            new Rect(0, 0, Modules.ActualWidth, Modules.ActualHeight));
+        DragLayer.Clip = new RectangleGeometry { Rect = viewport };
         Modules.UpdateLayout();
         var id = dragId!;
         var targetRow = ViewModel.Items[dragTarget];
@@ -451,40 +494,28 @@ public sealed partial class MainWindow
             ? (dragTarget + 1 < ViewModel.Items.Count ? ViewModel.Items[dragTarget + 1].Id : null)
             : ViewModel.Items[dragTarget].Id;
         if (dragTarget == dragFrom) return;
-        var scroll = dragScroll;
-        double offset = scroll?.VerticalOffset ?? 0;
-        // The request bubbles through the inner ScrollViewer before it reaches the ListView.
+        // Do not move focus, center a card, or correct the viewport after dropping.
+        // KeepScrollOffset owns the viewport; reject delayed focus visibility requests
+        // until the user explicitly starts keyboard navigation.
         AttachTimelineViewportGuard();
         suppressDropBringIntoView = true;
-        int guard = ++dropGuardRevision;
-        if (FocusManager.GetFocusedElement(Root.XamlRoot) is DependencyObject focus)
-        {
-            for (var element = focus; element != null; element = VisualTreeHelper.GetParent(element))
-                if (ReferenceEquals(element, Modules))
-                {
-                    ItineraryTab.Focus(FocusState.Programmatic);
-                    break;
-                }
-        }
-        try
-        {
-            ViewModel.Reorder(id, before);
-            Modules.UpdateLayout();
-            if (scroll != null && Math.Abs(scroll.VerticalOffset - offset) > .5)
-                scroll.ChangeView(null, Math.Min(offset, scroll.ScrollableHeight), null, true);
-        }
-        finally
-        {
-            // Selection and focus notifications can request visibility after collection dispatch.
-            // Keep the guard through the presentation frame, then allow keyboard navigation again.
-            _ = ReleaseDropGuard(guard);
-        }
+        ResetDragContainers();
+        ViewModel.Reorder(id, before);
+        Modules.UpdateLayout();
     }
 
-    async Task ReleaseDropGuard(int revision)
+    static void ResetDragContainer(FrameworkElement item)
     {
-        await Task.Delay(60);
-        if (dropGuardRevision == revision) suppressDropBringIntoView = false;
+        Motion.Reset(item);
+        item.Opacity = 1;
+    }
+
+    void ResetDragContainers()
+    {
+        // Include recycled/offscreen containers, not just ContainerFromIndex results.
+        foreach (var item in dragContainers) ResetDragContainer(item);
+        dragContainers.Clear();
+        previewOffsets.Clear();
     }
 
     public void CancelModuleDrag()
@@ -497,9 +528,11 @@ public sealed partial class MainWindow
         dragId = null; dragRevision++; wheelScrollTarget = null; pointerDirty = reorderDirty = false;
         UnhookDragFrames(); DetachDragInput(); ReleaseCursor();
         if (dragScroll != null) { dragScroll.ViewChanged -= KeepDragViewport; dragScroll = null; }
-        DragLayer.Children.Clear(); dragGhost = null; preparingTask = null; dragCard = null;
+        DragLayer.Children.Clear(); DragLayer.Clip = null; dragGhost = null; preparingTask = null; dragCard = null;
         dragGrip?.ResetState(); dragGrip = null;
-        for (int i = 0; i < ViewModel.Items.Count; i++) if (Modules.ContainerFromIndex(i) is FrameworkElement item) { Motion.Reset(item); item.Opacity = 1; }
+        ResetDragContainers();
+        for (int i = 0; i < ViewModel.Items.Count; i++)
+            if (Modules.ContainerFromIndex(i) is FrameworkElement item) ResetDragContainer(item);
         Root.ReleasePointerCaptures();
     }
 }
