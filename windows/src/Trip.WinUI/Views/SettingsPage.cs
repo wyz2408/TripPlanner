@@ -17,23 +17,47 @@ public sealed class SettingsPage : Grid
         var body = new StackPanel { Spacing = 22, MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Stretch };
         body.Children.Add(new TextBlock { Text = "外观", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
         var theme = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24 };
-        var times = new StackPanel { Spacing = 8, Margin = new Thickness(0, 10, 0, 0), Visibility = vm.Theme == "Scheduled" ? Visibility.Visible : Visibility.Collapsed };
-        var light = new TimePicker { Header = "切换为浅色", Time = vm.LightAt, ClockIdentifier = "24HourClock" };
-        var dark = new TimePicker { Header = "切换为深色", Time = vm.DarkAt, ClockIdentifier = "24HourClock" };
-        var timeFields = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
-        timeFields.Children.Add(light);
-        timeFields.Children.Add(dark);
-        times.Children.Add(timeFields);
-        var error = new TextBlock();
-        var saveTimes = new Button { Content = "保存时间" };
+        var times = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 16,
+            Margin = new Thickness(0, 14, 0, 0),
+            Visibility = vm.Theme == "Scheduled" ? Visibility.Visible : Visibility.Collapsed
+        };
+        var (lightField, lightTime) = ScheduleTime("切换为浅色", vm.LightAt);
+        var (darkField, darkTime) = ScheduleTime("切换为深色", vm.DarkAt);
+        var saveTimes = new Button { Content = "保存时间", Height = 32, VerticalAlignment = VerticalAlignment.Bottom };
+        times.Children.Add(lightField);
+        times.Children.Add(darkField);
+        times.Children.Add(saveTimes);
         saveTimes.Click += async (_, _) =>
         {
-            if (light.Time == dark.Time) { error.Text = "浅色与深色的切换时间须不同。"; return; }
-            await vm.SetThemeTimes(light.Time, dark.Time);
-            error.Text = "已保存";
+            saveTimes.IsEnabled = false;
+            try
+            {
+                string title = "已保存";
+                string message = "主题切换时间已更新。";
+                try { await vm.SetThemeTimes(lightTime.Time, darkTime.Time); }
+                catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
+                {
+                    title = "未能保存";
+                    message = error.Message;
+                }
+
+                if (XamlRoot is not { } root) return;
+                var dialog = new PlannerDialog
+                {
+                    XamlRoot = root,
+                    RequestedTheme = ActualTheme,
+                    Title = title,
+                    Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                    CloseButtonText = "确定",
+                    DefaultButton = ContentDialogButton.Close
+                };
+                await dialog.ShowAsync();
+            }
+            finally { saveTimes.IsEnabled = true; }
         };
-        times.Children.Add(saveTimes);
-        times.Children.Add(error);
         foreach (var (mode, label, glyph) in new[] { ("System", "跟随系统", "\uE770"), ("Light", "浅色", "\uE706"), ("Dark", "深色", "\uE708"), ("Scheduled", "定时", "\uE916") })
         {
             var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
@@ -147,6 +171,32 @@ public sealed class SettingsPage : Grid
         void Surface() => Background = Palette.Get("UtilitySurfaceBrush", this);
         CornerRadius = new CornerRadius(12); Loaded += (_,_) => Surface(); ActualThemeChanged += (_,_) => Surface();
     }
+    static (StackPanel Field, TimePickerFlyout Picker) ScheduleTime(string label, TimeSpan time)
+    {
+        var picker = new TimePickerFlyout { Time = time, ClockIdentifier = "24HourClock" };
+        string Format(TimeSpan value) => value.ToString(@"hh\:mm", System.Globalization.CultureInfo.InvariantCulture);
+        var button = new Button
+        {
+            Content = Format(time),
+            Flyout = picker,
+            MinWidth = 0,
+            Height = 32,
+            Padding = new Thickness(10, 0, 10, 0),
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        void UpdateTime(TimeSpan value)
+        {
+            button.Content = Format(value);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{label} {Format(value)}");
+        }
+        UpdateTime(time);
+        picker.TimePicked += (_, args) => UpdateTime(args.NewTime);
+        var field = new StackPanel { Spacing = 5 };
+        field.Children.Add(new TextBlock { Text = label });
+        field.Children.Add(button);
+        return (field, picker);
+    }
+
     static Border Panel(UIElement content)
     {
         var panel = new Border { Child = content, Padding = new Thickness(24), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1) };

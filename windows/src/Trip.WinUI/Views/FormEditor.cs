@@ -257,7 +257,8 @@ public sealed class FormEditor : Grid, IDisposable
     FieldEditor Editor(Field field, Field? remembered = null, bool compact = false)
     {
         var container = new StackPanel { Spacing = 6 };
-        if (!compact)
+        bool inlineCheckLabel = field.Kind == "Check" && field.RowGroup == "transportOptions";
+        if (!compact && !inlineCheckLabel)
         {
             var label = new TextBlock { Text = field.Label, FontSize = 13, MinHeight = 20, TextWrapping = TextWrapping.Wrap };
             void PaintLabel() => label.Foreground = Palette.Get("TextFillColorSecondaryBrush", label);
@@ -269,7 +270,8 @@ public sealed class FormEditor : Grid, IDisposable
         if (field.Kind == "Check")
         {
             var check = new CheckBox { MinWidth = 32, VerticalAlignment = VerticalAlignment.Center };
-            if (field.Label == "跨天行程") check.Content = "结束日期跨天时勾选此项";
+            if (inlineCheckLabel) check.Content = field.Label;
+            else if (field.Label == "跨天行程") check.Content = "结束日期跨天时勾选此项";
             check.SetBinding(CheckBox.IsCheckedProperty, Bind(field, nameof(field.Flag))); control = check;
         }
         else if (field.Kind == "Choice")

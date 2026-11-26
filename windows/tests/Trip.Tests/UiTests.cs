@@ -121,10 +121,19 @@ internal static class UiTests
             day.A("items").Add(item);
             var form = Forms.Item(p, item, day.S("id"), (_, _) => Task.CompletedTask);
             Field Field(string name) => form.Sections.SelectMany(s => s.Fields).First(f => f.Label == name);
+            var origins = form.Sections.SelectMany(s => s.Fields).Where(f => f.Label == "出发地点").ToArray();
+            Assert(!origins[0].ReadOnly && origins[1].ReadOnly && origins[1].Value == "乙", "换乘起点未绑定上一程终点");
+            Field("到达地点").Value = "换乘站";
+            Assert(origins[1].Value == "换乘站" && item.A("legs")[1]!.S("from") == "换乘站", "上一程终点未实时同步");
             Field("交通费用").Value = "whole"; Field("计价方式").Value = "total"; Field("金额").Value = "6";
             Contract.Validate(p); Assert(Planner.Planned(item) == 6 && Planner.Costs(item).Count() == 1, "重复收取分程金额");
             Assert(Planner.Rows(p).Any(r => r.Name == "甲 → 终点" && r.Amount == 6), "整程总价应显示首末站");
             Field("交通费用").Value = "legs"; Assert(Planner.Planned(item) == 4, "分程费用未恢复");
+            Field("多程交通").Flag = false;
+            Assert(form.Sections[0].Fields.Select(f => f.Label).SequenceEqual(new[] { "多程交通", "跨天交通" }), "单程仍显示费用选择");
+            Assert(Planner.Planned(item) == 6 && form.Sections.Any(s => s.Title == "全程总价"), "单程未使用全程总价");
+            Field("多程交通").Flag = true;
+            Assert(Field("交通费用").Value == "legs" && Planner.Planned(item) == 4, "重新启用多程时未恢复分程费用");
             Field("交通费用").Value = "whole"; Contract.Validate(p); Assert(Planner.Planned(item) == 6, "总价未恢复");
             var copy = Contract.Read(Contract.Write(p)); Assert(Planner.Planned(copy.Entries().Single(e => e.Item.S("id") == item.S("id")).Item) == 6, "重新打开总价错误");
         });
@@ -149,6 +158,8 @@ internal static class UiTests
             Assert(Field("时间安排").Value == "duration", "切换丢失未修正的错误输入");
             Field("分钟").Value = "20"; Field("时间安排").Value = "time";
             Assert(f.Sections.SelectMany(x => x.Fields).All(x => x.Label != "出发行程日"), "未勾选跨天时不应显示出发行程日");
+            Assert(Field("出发时间").RowGroup == Field("到达时间").RowGroup &&
+                Field("出发时区").RowGroup != Field("出发时间").RowGroup, "同日交通的时间应同行，时区另起一行");
             Field("出发时间").Value = "09:30";
             Field("时间安排").Value = "period"; Field("时间段").Value = "上午";
             Assert(Field("时间安排").RowGroup != Field("时间段").RowGroup, "时间安排和时间段应独占各自一行");

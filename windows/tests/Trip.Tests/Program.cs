@@ -181,8 +181,12 @@ internal static class Program
             var transferPage = layout.Pages.Single(pg => pg.Runs.Contains(fares[0]));
             var secondLeg = transferPage.Runs.First(r => r.Text == "第2程");
             Check(fares[0].Y < secondLeg.Y && secondLeg.Y < fares[1].Y, "分程金额应紧跟对应路段");
+            string headerColor = transferPage.Boxes.Last(b => b.TopCornersOnly && b.Y < fares[0].Y).Fill!;
+            bool LighterThanHeader(string color) => new[] { 1, 3, 5 }.All(i =>
+                Convert.ToInt32(color.Substring(i, 2), 16) > Convert.ToInt32(headerColor.Substring(i, 2), 16));
             foreach (var fare in fares)
-                Check(transferPage.Boxes.Any(b => b.Height == 1 && b.Fill == "#6F869E" && b.Width > 100 && b.Y < fare.Y && fare.Y - b.Y < 12), "分程金额上方缺少分隔线");
+                Check(transferPage.Boxes.Any(b => b.Height == 1 && b.Fill is string color && LighterThanHeader(color)
+                    && b.Width > 100 && b.Y < fare.Y && fare.Y - b.Y < 12), "分程金额上方应有比模块色块更浅的分隔线");
             double RightEdge(PrintRun r) => r.X + gfx.MeasureString(r.Text, new PdfSharp.Drawing.XFont(ExportService.FontFamily, r.Size)).Width;
             Check(Math.Abs(RightEdge(fares[0]) - RightEdge(fares[1])) < .01, "分程金额未按同一右边界对齐");
             foreach (var page in layout.Pages) foreach (var run in page.Runs)

@@ -101,10 +101,16 @@ public sealed class MainViewModel : ObservableObject
     public async Task SetThemeTimes(TimeSpan light, TimeSpan dark)
     {
         Contract.Require(light != dark, "浅色与深色的切换时间须不同。");
+        var previous = (store.State.LightAt, store.State.DarkAt);
         store.State.LightAt = (int)light.TotalMinutes;
         store.State.DarkAt = (int)dark.TotalMinutes;
+        try { await store.PersistWorkspace(); }
+        catch
+        {
+            (store.State.LightAt, store.State.DarkAt) = previous;
+            throw;
+        }
         RefreshTheme();
-        await PersistUi();
     }
     public ObservableCollection<FolderGroup> Groups { get; } = [];
     public ObservableCollection<DayLink> Days { get; } = [];

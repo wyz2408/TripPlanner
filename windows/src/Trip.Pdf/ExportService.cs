@@ -209,7 +209,7 @@ public static class ExportService
                 foreach (var (leg, index) in item.A("legs").Objects().Select((l, i) => (l, i)))
                 {
                     legNumber = index + 1;
-                    Field((item["multiLeg"]?.GetValue<bool>() == true || item.A("legs").Count > 1) ? $"第{index + 1}程" : "交通信息", leg.S("from") + " → " + leg.S("to"), before: index == 0 ? 0 : 9, color: HeadingInk);
+                    Field((item["multiLeg"]?.GetValue<bool>() == true || item.A("legs").Count > 1) ? $"第{index + 1}程" : "行程", leg.S("from") + " → " + leg.S("to"), before: index == 0 ? 0 : 9, color: HeadingInk);
                     Field("", string.Join(" · ", new[] { leg.S("mode"), leg.S("service"), leg.S("seat") }.Where(s => s != "")), before: 1, color: BodyInk);
                     var timing = leg.O("timing"); var depart = leg.O("departure"); var arrive = leg.O("arrival");
                     if (timing.S("mode") == "time")
@@ -251,7 +251,7 @@ public static class ExportService
             string tint = MixColor(previousTint, outdoorTint, .20);
             string accent = MixColor(previousAccent, outdoorAccent, .20);
             string outline = MixColor(CardStroke, outdoorOutline, .20);
-            string divider = MixColor(RuleInk, outdoorOutline, .20);
+            string divider = MixColor(tint, "#FFFFFF", .40);
             double cardX = SideMargin + CardOffset, cardWidth = ModuleWidth(item);
             string type = Contract.Types[item.S("type")];
             double typeWidth = gfx.MeasureString(type, Font(ModuleTypeSize, true)).Width;
@@ -341,14 +341,14 @@ public static class ExportService
                 {
                     var row = content[offset + i]; y += row.Before;
                     if (row.Label != "金额" && i > 0 && row.Leg > 1 && content[offset + i - 1].Leg < row.Leg)
-                        page.Boxes.Add(new(cardX + CardInset, y - row.Before / 2, cardWidth - 2 * CardInset, OutdoorRuleWidth, OutdoorRule, OutdoorRule, 0));
+                        page.Boxes.Add(new(cardX + CardInset, y - row.Before / 2, cardWidth - 2 * CardInset, OutdoorRuleWidth, divider, divider, 0));
                     bool amount = row.Label == "金额";
                     double rowCenter = y + row.Height / 2;
                     if (amount)
                     {
                         double ruleY = y - row.Before / 2;
                         if (i > 0)
-                            page.Boxes.Add(new(cardX + CardInset, ruleY, cardWidth - 2 * CardInset, OutdoorRuleWidth, OutdoorRule, OutdoorRule, 0));
+                            page.Boxes.Add(new(cardX + CardInset, ruleY, cardWidth - 2 * CardInset, OutdoorRuleWidth, divider, divider, 0));
 
                         double lowerEdge = top + used - 1;
                         if (i + 1 < take)

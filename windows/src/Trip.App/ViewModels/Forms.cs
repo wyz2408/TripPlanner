@@ -212,12 +212,26 @@ public static class Forms
         bool multipleLegs = b["multiLeg"]?.GetValue<bool>() == true || initialLegs?.Count > 1;
         bool overnight = b["overnight"]?.GetValue<bool>() == true || initialLegs?.Objects().Any(l => l.O("departure").S("dayId") != initialDay || l.O("arrival").S("dayId") != initialDay) == true;
         var costDrafts = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
-        bool wholeFare = b.S("type") == "transport" && b["cost"] is JsonObject;
+        bool multiLegWholeFare = b["cost"] is JsonObject;
+        bool UseWholeFare() => !multipleLegs || multiLegWholeFare;
         var hiddenFares = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         void ToggleFare(JsonObject owner, bool show)
         {
             if (!show && owner["cost"] is JsonObject fare) { hiddenFares[owner] = fare; owner["cost"] = null; }
             if (show && hiddenFares.Remove(owner, out var savedFare)) owner["cost"] = savedFare;
+        }
+        void SyncTransportFares()
+        {
+            bool whole = UseWholeFare();
+            ToggleFare(b, whole);
+            foreach (var leg in initialLegs!.Objects()) ToggleFare(leg, !whole);
+        }
+        if (initialLegs != null)
+        {
+            // Older single-leg modules could store their only amount on the leg.
+            if (!multipleLegs && b["cost"] == null && initialLegs[0]!["cost"] is JsonObject fare)
+                b["cost"] = fare.DeepClone();
+            SyncTransportFares();
         }
         string dayId = initialDay; FormViewModel f = null!; f = new("编辑" + Contract.Types[b.S("type")], () => { var snapshot = b.Copy(); return save(snapshot, Normalize(snapshot)); }); var days = p.A("days").Objects().Select(d => new Choice(d.S("id"), $"DAY {Planner.DayNumber(p, d)} · {d.S("date")} · {d.S("city")}")).ToList();
         void AddCost(FormSection cost, JsonObject owner)
@@ -258,8 +272,10 @@ public static class Forms
                     while (legs.Count > 1) legs.RemoveAt(legs.Count - 1);
                 if (overnight && legs[0]!.O("timing").S("mode") != "none")
                     savedDay = legs[0]!.O("departure").S("dayId");
-                foreach (var leg in legs.Objects())
+                for (int index = 0; index < legs.Count; index++)
                 {
+                    var leg = legs[index]!.AsObject();
+                    if (index > 0) leg["from"] = legs[index - 1]!.S("to");
                     string mode = leg.O("timing").S("mode");
                     if (leg.S("mode") is "步行" or "出租车" or "驾车") leg["service"] = "";
                     foreach (var key in new[] { "departure", "arrival" })
@@ -285,22 +301,45 @@ public static class Forms
             if (type == "transport")
             {
                 var legs = b.A("legs");
-                s.Fields.Add(new Field("交通费用", wholeFare ? "whole" : "legs", v =>
+                s.Fields.Add(new Field("多程交通", multipleLegs, on =>
                 {
-                    bool next = v == "whole";
-                    if (wholeFare == next) return;
-                    wholeFare = next; ToggleFare(b, next);
-                    foreach (var leg in legs.Objects()) ToggleFare(leg, !next);
+                    multipleLegs = on;
+                    SyncTransportFares();
                     Build();
-                }, "Choice", [new("legs", "按程填写"), new("whole", "全程总价")]) { RowGroup = "transportFare" });
-                s.Fields.Add(new Field("多程交通", multipleLegs, on => { multipleLegs = on; Build(); }) { Kind = "Check", RowGroup = "transportOptions" });
+                }) { Kind = "Check", RowGroup = "transportOptions" });
                 s.Fields.Add(new Field("跨天交通", overnight, on => { overnight = on; Build(); }) { Kind = "Check", RowGroup = "transportOptions" });
-                foreach (var l in legs.Objects().Take(multipleLegs ? legs.Count : 1).ToList())
+                if (multipleLegs)
+                    s.Fields.Add(new Field("交通费用", multiLegWholeFare ? "whole" : "legs", v =>
+                    {
+                        multiLegWholeFare = v == "whole";
+                        SyncTransportFares();
+                        Build();
+                    }, "Choice", [new("legs", "按程填写"), new("whole", "全程总价")]) { RowGroup = "transportFare" });
+                int visibleLegCount = multipleLegs ? legs.Count : 1;
+                var linkedOrigins = new Field?[visibleLegCount];
+                for (int i = 0; i < visibleLegCount; i++)
                 {
-                    int index = legs.IndexOf(l); var part = f.Section(multipleLegs ? $"第 {index + 1} 程" : "交通信息"); Select(part, l, "mode", "交通方式", Choices(Contract.Modes), () => { if (new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode"))) l["service"] = ""; Build(); });
-                    if (multipleLegs) part.Fields[0].GroupHeading = "交通信息";
+                    int index = i;
+                    var l = legs[index]!.AsObject();
+                    var part = f.Section(multipleLegs ? $"第 {index + 1} 程" : "行程"); Select(part, l, "mode", "交通方式", Choices(Contract.Modes), () => { if (new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode"))) l["service"] = ""; Build(); });
+                    if (multipleLegs) part.Fields[0].GroupHeading = "行程";
                     part.Fields.Add(new Field(l.S("mode") switch { "飞机" => "航班号 / 机型", "铁路" or "轮船" => "班次", "公交" or "地铁" => "线路", _ => "线路 / 航班 / 车次" }, l.S("service"), v => l["service"] = v, maxLength: 300) { ReadOnly = new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode")) });
-                    Text(part, l, "from", "出发地点"); Text(part, l, "to", "到达地点"); Text(part, l, "seat", "舱位 / 车厢 / 座位", 300);
+                    if (index == 0)
+                        Text(part, l, "from", "出发地点");
+                    else
+                    {
+                        l["from"] = legs[index - 1]!.S("to");
+                        var origin = new Field("出发地点", l.S("from"), value => l["from"] = value) { ReadOnly = true };
+                        linkedOrigins[index] = origin;
+                        part.Fields.Add(origin);
+                    }
+                    part.Fields.Add(new Field("到达地点", l.S("to"), value =>
+                    {
+                        l["to"] = value;
+                        if (index + 1 < linkedOrigins.Length && linkedOrigins[index + 1] is { } next)
+                            next.Value = value;
+                    }, maxLength: 200));
+                    Text(part, l, "seat", "舱位 / 车厢 / 座位", 300);
                     var t = l.O("timing"); string previousTiming = t.S("mode");
                     Select(part, t, "mode", "时间安排", [new("none", "未安排"), new("time", "具体时间"), new("duration", "时长"), new("period", "时间段")],
                         () => { l["timing"] = SwitchTime(l, "timing", previousTiming, t.S("mode")); Build(); });
@@ -313,18 +352,38 @@ public static class Forms
                         part.Fields.Add(new Field("分钟", minutes.ToString(), v => { if (!int.TryParse(v, out var n) || n < 0 || n > 59) throw new InvalidDataException("分钟须为 0–59 的整数。"); minutes = n; t["minutes"] = hours * 60 + minutes; }));
                     }
                     if (t.S("mode") == "period") { Text(part, t, "label", "时间段"); part.Fields[^1].RowGroup = "timingPeriod"; }
-                    foreach (var (key, label) in new[] { ("departure", "出发"), ("arrival", "到达") })
+                    var points = new[] { (Key: "departure", Label: "出发"), (Key: "arrival", Label: "到达") };
+                    bool specificTime = t.S("mode") == "time";
+                    void AddPointTime(string key, string label, string rowGroup)
                     {
-                        var point = l.O(key); int first = part.Fields.Count;
-                        if (overnight && t.S("mode") != "none") Select(part, point, "dayId", label + "行程日", days);
-                        if (t.S("mode") == "time")
-                        {
-                            Text(part, point, "time", label + "时间", 5, "Text", "HH:mm，可留空");
-                            if (p.Features().B("multiTimezone") || point.S("zone") != p.Settings().S("timeZone")) Select(part, point, "zone", label + "时区", Choices(Contract.Zones));
-                        }
-                        foreach (var field in part.Fields.Skip(first)) field.RowGroup = t.S("mode") == "time" ? key : "travelDays";
+                        Text(part, l.O(key), "time", label + "时间", 5, "Text", "HH:mm，可留空");
+                        part.Fields[^1].RowGroup = rowGroup;
                     }
-                    if (!wholeFare)
+                    void AddPointZone(string key, string label, string rowGroup)
+                    {
+                        var point = l.O(key);
+                        if (!p.Features().B("multiTimezone") && point.S("zone") == p.Settings().S("timeZone")) return;
+                        Select(part, point, "zone", label + "时区", Choices(Contract.Zones));
+                        part.Fields[^1].RowGroup = rowGroup;
+                    }
+                    if (specificTime && !overnight)
+                    {
+                        foreach (var (key, label) in points) AddPointTime(key, label, "sameDayTimes");
+                        foreach (var (key, label) in points) AddPointZone(key, label, "sameDayZones");
+                    }
+                    else if (overnight && t.S("mode") != "none")
+                    {
+                        foreach (var (key, label) in points)
+                        {
+                            string rowGroup = specificTime ? key : "travelDays";
+                            Select(part, l.O(key), "dayId", label + "行程日", days);
+                            part.Fields[^1].RowGroup = rowGroup;
+                            if (!specificTime) continue;
+                            AddPointTime(key, label, rowGroup);
+                            AddPointZone(key, label, rowGroup);
+                        }
+                    }
+                    if (!UseWholeFare())
                     {
                         int costIndex = part.Fields.Count;
                         AddCost(part, l);
@@ -333,7 +392,7 @@ public static class Forms
                     if (multipleLegs && legs.Count > 1) part.Actions.Add(new("删除此程", () => f.Run(() => { legs.Remove(l); costDrafts.Remove(l); Build(); f.RequestScrollToTop(); })));
                 }
                 if (multipleLegs) f.Section("").Actions.Add(new("添加下一程", () => f.Run(() => { Contract.Require(legs.Count < 30, "最多 30 程。"); legs.Add(Planner.Leg(p, dayId, legs.Last()!.AsObject())); Build(); })));
-                if (wholeFare) AddCost(f.Section("全程总价"), b);
+                if (UseWholeFare()) AddCost(f.Section("全程总价"), b);
             }
             else
             {
