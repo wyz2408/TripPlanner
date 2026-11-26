@@ -226,8 +226,8 @@ struct ModuleForm: View {
             Section("预订与预约") {
                 Choice(title:"预订状态",value:$item.key("booking"),options:["unknown","none","pending","booked"],labels:statuses)
                 TextField("预约说明",text:$item.key("reservation").string,axis:.vertical)
-                ForEach(["provider","confirmation","contact","link"],id:\.self) { k in
-                    TextField(["provider":"预订平台","confirmation":"确认号","contact":"联系方式","link":"预订链接"][k]!,text:$item.key("bookingInfo").key(k).string)
+                ForEach(["provider","contact"],id:\.self) { k in
+                    TextField(["provider":"预订平台","contact":"联系方式"][k]!,text:$item.key("bookingInfo").key(k).string)
                 }
                 OptionalDate(title:"截止日期",value:$item.key("bookingInfo").key("deadline"))
             }

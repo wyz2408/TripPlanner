@@ -85,15 +85,7 @@ public sealed class FormViewModel : ObservableObject
     public FormSection Section(string title) { var s = new FormSection { Title = title }; Sections.Add(s); return s; }
     public void Run(Action action) { try { EnsureFields(); action(); Error = ""; } catch (Exception e) { Error = e.Message; } }
 }
-// Attachments being edited with a module. The list is a copy: nothing reaches local storage
-// unless the module form is saved; imported files that are never saved are pruned later.
-public sealed class BookingDraft(IEnumerable<Attachment> attachments, Func<Task<Attachment?>> add, Action<Attachment> open)
-{
-    public IReadOnlyList<string> Platforms { get; init; } = [];
-    public List<Attachment> Attachments { get; } = [.. attachments];
-    public Func<Task<Attachment?>> Add { get; } = add;
-    public Action<Attachment> Open { get; } = open;
-}
+public sealed class BookingDraft { public IReadOnlyList<string> Platforms { get; init; } = []; }
 public sealed record RateUpdater(Func<IReadOnlyList<string>, Task<RateQuote>> Fetch, string Last);
 public static class Forms
 {
@@ -203,6 +195,22 @@ public static class Forms
     }
     public static FormViewModel Item(JsonObject p, JsonObject b, string initialDay, Func<JsonObject, string, Task> save, BookingDraft? booking = null)
     {
+        var scheduleDrafts = new Dictionary<JsonObject, Dictionary<string, JsonObject>>(ReferenceEqualityComparer.Instance);
+        JsonObject SwitchTime(JsonObject owner, string key, string previous, string next)
+        {
+            if (!scheduleDrafts.TryGetValue(owner, out var modes)) scheduleDrafts[owner] = modes = [];
+            var current = owner.O(key); current["mode"] = previous; modes[previous] = current;
+            return modes.TryGetValue(next, out var draft) ? draft : next switch
+            {
+                "duration" => J.Obj(new { mode = next, minutes = 90 }),
+                "period" => J.Obj(new { mode = next, label = "" }),
+                "time" when key == "schedule" => J.Obj(new { mode = next, start = "", end = "", endDayOffset = 0 }),
+                _ => J.Obj(new { mode = next })
+            };
+        }
+        var initialLegs = b.S("type") == "transport" ? b.A("legs") : null;
+        bool multipleLegs = b["multiLeg"]?.GetValue<bool>() == true || initialLegs?.Count > 1;
+        bool overnight = b["overnight"]?.GetValue<bool>() == true || initialLegs?.Objects().Any(l => l.O("departure").S("dayId") != initialDay || l.O("arrival").S("dayId") != initialDay) == true;
         var costDrafts = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         bool wholeFare = b.S("type") == "transport" && b["cost"] is JsonObject;
         var hiddenFares = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
@@ -211,7 +219,7 @@ public static class Forms
             if (!show && owner["cost"] is JsonObject fare) { hiddenFares[owner] = fare; owner["cost"] = null; }
             if (show && hiddenFares.Remove(owner, out var savedFare)) owner["cost"] = savedFare;
         }
-        string dayId = initialDay; FormViewModel f = null!; f = new("编辑" + Contract.Types[b.S("type")], () => { Normalize(); return save(b, dayId); }); var days = p.A("days").Objects().Select(d => new Choice(d.S("id"), $"DAY {Planner.DayNumber(p, d)} · {d.S("date")} · {d.S("city")}")).ToList();
+        string dayId = initialDay; FormViewModel f = null!; f = new("编辑" + Contract.Types[b.S("type")], () => { var snapshot = b.Copy(); return save(snapshot, Normalize(snapshot)); }); var days = p.A("days").Objects().Select(d => new Choice(d.S("id"), $"DAY {Planner.DayNumber(p, d)} · {d.S("date")} · {d.S("city")}")).ToList();
         void AddCost(FormSection cost, JsonObject owner)
         {
             if (!costDrafts.TryGetValue(owner, out var c))
@@ -236,10 +244,44 @@ public static class Forms
             }
             dayId = next;
         }
-        void Normalize() { if (b["stayPeriod"] is JsonObject period && b.S("action") == "入住") dayId = period.S("start"); if (b.S("type") == "transport") { dayId = b.A("legs")[0]!.O("departure").S("dayId"); foreach (var l in b.A("legs").Objects()) { if (new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode"))) l["service"] = ""; if (l.O("timing").S("mode") != "time") { l.O("departure")["time"] = ""; l.O("arrival")["time"] = ""; } } } if (!Contract.HasBooking(b)) { b.Remove("booking"); b.Remove("reservation"); b.Remove("bookingInfo"); } if (!Contract.HasCost(b)) b.Remove("cost"); }
+        string Normalize(JsonObject snapshot)
+        {
+            string savedDay = dayId;
+            if (snapshot["stayPeriod"] is JsonObject period && snapshot.S("action") == "入住")
+                savedDay = period.S("start");
+            if (snapshot.S("type") == "transport")
+            {
+                snapshot["multiLeg"] = multipleLegs;
+                snapshot["overnight"] = overnight;
+                var legs = snapshot.A("legs");
+                if (!multipleLegs)
+                    while (legs.Count > 1) legs.RemoveAt(legs.Count - 1);
+                if (overnight && legs[0]!.O("timing").S("mode") != "none")
+                    savedDay = legs[0]!.O("departure").S("dayId");
+                foreach (var leg in legs.Objects())
+                {
+                    string mode = leg.O("timing").S("mode");
+                    if (leg.S("mode") is "步行" or "出租车" or "驾车") leg["service"] = "";
+                    foreach (var key in new[] { "departure", "arrival" })
+                    {
+                        var point = leg.O(key);
+                        if (!overnight || mode == "none") point["dayId"] = savedDay;
+                        if (mode != "time") point["time"] = "";
+                    }
+                }
+            }
+            if (!Contract.HasBooking(snapshot))
+            {
+                snapshot.Remove("booking");
+                snapshot.Remove("reservation");
+                snapshot.Remove("bookingInfo");
+            }
+            if (!Contract.HasCost(snapshot)) snapshot.Remove("cost");
+            return savedDay;
+        }
         void Build()
         {
-            f.Sections.Clear(); var type = b.S("type"); var s = f.Section(type == "transport" ? "" : Contract.Types[type]);
+            f.Sections.Clear(); var type = b.S("type"); var s = f.Section(type == "transport" ? "交通设置" : Contract.Types[type]);
             if (type == "transport")
             {
                 var legs = b.A("legs");
@@ -250,25 +292,31 @@ public static class Forms
                     wholeFare = next; ToggleFare(b, next);
                     foreach (var leg in legs.Objects()) ToggleFare(leg, !next);
                     Build();
-                }, "Choice", [new("legs", "按程填写"), new("whole", "全程总价")]));
-                foreach (var l in legs.Objects().ToList())
+                }, "Choice", [new("legs", "按程填写"), new("whole", "全程总价")]) { RowGroup = "transportFare" });
+                s.Fields.Add(new Field("多程交通", multipleLegs, on => { multipleLegs = on; Build(); }) { Kind = "Check", RowGroup = "transportOptions" });
+                s.Fields.Add(new Field("跨天交通", overnight, on => { overnight = on; Build(); }) { Kind = "Check", RowGroup = "transportOptions" });
+                foreach (var l in legs.Objects().Take(multipleLegs ? legs.Count : 1).ToList())
                 {
-                    int index = legs.IndexOf(l); var part = f.Section($"第 {index + 1} 程"); Select(part, l, "mode", "交通方式", Choices(Contract.Modes), () => { if (new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode"))) l["service"] = ""; Build(); });
-                    part.Fields[0].GroupHeading = "交通信息";
+                    int index = legs.IndexOf(l); var part = f.Section(multipleLegs ? $"第 {index + 1} 程" : "交通信息"); Select(part, l, "mode", "交通方式", Choices(Contract.Modes), () => { if (new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode"))) l["service"] = ""; Build(); });
+                    if (multipleLegs) part.Fields[0].GroupHeading = "交通信息";
                     part.Fields.Add(new Field(l.S("mode") switch { "飞机" => "航班号 / 机型", "铁路" or "轮船" => "班次", "公交" or "地铁" => "线路", _ => "线路 / 航班 / 车次" }, l.S("service"), v => l["service"] = v, maxLength: 300) { ReadOnly = new[] { "步行", "出租车", "驾车" }.Contains(l.S("mode")) });
                     Text(part, l, "from", "出发地点"); Text(part, l, "to", "到达地点"); Text(part, l, "seat", "舱位 / 车厢 / 座位", 300);
-                    var t = l.O("timing"); int timingIndex = part.Fields.Count; Select(part, t, "mode", "时间安排", [new("none", "未安排"), new("time", "具体时间"), new("duration", "时长"), new("period", "时间段")], () => { var mode = t.S("mode"); l["timing"] = mode == "duration" ? J.Obj(new { mode, minutes = 90 }) : mode == "period" ? J.Obj(new { mode, label = "" }) : J.Obj(new { mode }); if (mode != "time") { l.O("departure")["time"] = ""; l.O("arrival")["time"] = ""; } Build(); });
-                    part.Fields[timingIndex].GroupHeading = "时间";
+                    var t = l.O("timing"); string previousTiming = t.S("mode");
+                    Select(part, t, "mode", "时间安排", [new("none", "未安排"), new("time", "具体时间"), new("duration", "时长"), new("period", "时间段")],
+                        () => { l["timing"] = SwitchTime(l, "timing", previousTiming, t.S("mode")); Build(); });
+                    part.Fields[^1].GroupHeading = "时间";
+                    part.Fields[^1].RowGroup = "timingMode";
                     if (t.S("mode") == "duration")
                     {
                         int hours = t.I("minutes") / 60, minutes = t.I("minutes") % 60;
                         part.Fields.Add(new Field("小时", hours.ToString(), v => { if (!int.TryParse(v, out var n) || n < 0 || n > 168) throw new InvalidDataException("小时须为 0–168 的整数。"); hours = n; t["minutes"] = hours * 60 + minutes; }));
                         part.Fields.Add(new Field("分钟", minutes.ToString(), v => { if (!int.TryParse(v, out var n) || n < 0 || n > 59) throw new InvalidDataException("分钟须为 0–59 的整数。"); minutes = n; t["minutes"] = hours * 60 + minutes; }));
-                    } if (t.S("mode") == "period") Text(part, t, "label", "时间段");
+                    }
+                    if (t.S("mode") == "period") { Text(part, t, "label", "时间段"); part.Fields[^1].RowGroup = "timingPeriod"; }
                     foreach (var (key, label) in new[] { ("departure", "出发"), ("arrival", "到达") })
                     {
                         var point = l.O(key); int first = part.Fields.Count;
-                        Select(part, point, "dayId", label + "行程日", days);
+                        if (overnight && t.S("mode") != "none") Select(part, point, "dayId", label + "行程日", days);
                         if (t.S("mode") == "time")
                         {
                             Text(part, point, "time", label + "时间", 5, "Text", "HH:mm，可留空");
@@ -282,16 +330,16 @@ public static class Forms
                         AddCost(part, l);
                         part.Fields[costIndex].GroupHeading = "金额";
                     }
-                    if (legs.Count > 1) part.Actions.Add(new("删除此程", () => f.Run(() => { legs.Remove(l); costDrafts.Remove(l); Build(); f.RequestScrollToTop(); })));
+                    if (multipleLegs && legs.Count > 1) part.Actions.Add(new("删除此程", () => f.Run(() => { legs.Remove(l); costDrafts.Remove(l); Build(); f.RequestScrollToTop(); })));
                 }
-                f.Section("").Actions.Add(new("添加下一程", () => f.Run(() => { Contract.Require(legs.Count < 30, "最多 30 程。"); legs.Add(Planner.Leg(p, dayId, legs.Last()!.AsObject())); Build(); })));
+                if (multipleLegs) f.Section("").Actions.Add(new("添加下一程", () => f.Run(() => { Contract.Require(legs.Count < 30, "最多 30 程。"); legs.Add(Planner.Leg(p, dayId, legs.Last()!.AsObject())); Build(); })));
                 if (wholeFare) AddCost(f.Section("全程总价"), b);
             }
             else
             {
                 if (type == "stay")
                 {
-                    Text(s, b, "place", "住宿地点"); var places = p.Entries().Where(x => x.Item.S("type") == "stay" && string.CompareOrdinal(x.Day.S("date"), p.A("days").Objects().First(d => d.S("id") == dayId).S("date")) <= 0).Reverse().Select(x => x.Item.S("place")).Concat(p.Settings().A("stayPlaces").Select(x => x!.GetValue<string>())).Distinct().ToList();
+                    Text(s, b, "place", "住宿地点"); var places = p.Entries().Where(x => x.Item.S("type") == "stay").Select(x => x.Item.S("id") == b.S("id") ? b.S("place") : x.Item.S("place")).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
                     if (places.Count > 0) s.Fields.Add(new Field("已用住宿地点", "", v => { b["place"] = v; Build(); }, "Choice", Choices(places)));
                     Select(s, b, "action", "行动", Choices(["入住", "退房", "回酒店"]), () => { if (Contract.HasBooking(b)) { b["booking"] ??= "unknown"; b["bookingInfo"] ??= BookingInfo.Empty(); if (!b.ContainsKey("cost")) b["cost"] = null; } else { b.Remove("booking"); b.Remove("reservation"); b.Remove("bookingInfo"); b.Remove("cost"); b.Remove("stayPeriod"); } Build(); });
                 }
@@ -305,10 +353,10 @@ public static class Forms
                     if (b["stayPeriod"] is JsonObject stay) stay["start"] = v;
                     Build();
                 }, "Choice", days));
+                string previousSchedule = schedule.S("mode");
                 Select(time, schedule, "mode", "时间安排", [new("none", "未安排"), new("period", "时间段"), new("time", "具体时间")], () =>
                 {
-                    var mode = schedule.S("mode");
-                    b["schedule"] = mode == "time" ? J.Obj(new { mode, start = "", end = "", endDayOffset = 0 }) : mode == "period" ? J.Obj(new { mode, label = "" }) : J.Obj(new { mode });
+                    b["schedule"] = SwitchTime(b, "schedule", previousSchedule, schedule.S("mode"));
                     Build();
                 });
                 if (schedule.S("mode") == "period") Text(time, schedule, "label", "时间段");
@@ -369,27 +417,6 @@ public static class Forms
                     book.Fields.Add(new Field("常用平台", "", v => { info["provider"] = v; Build(); }, "Choice", Choices(booking.Platforms)));
                 book.Fields.Add(new Field("联系方式", info.S("contact"), v => info["contact"] = v.Trim(), hint: "电话或邮箱", maxLength: 200));
                 book.Fields.Add(new Field("取消 / 付款截止", info.S("deadline"), v => info["deadline"] = BookingInfo.CheckDate(v), hint: "YYYY-MM-DD，可留空", maxLength: 10));
-                if (booking != null)
-                {
-                    var d = booking;
-                    f.Section("附件");
-                    foreach (var a in d.Attachments.ToList())
-                    {
-                        var row = new FormSection { InlineActions = true }; f.Sections.Add(row);
-                        row.Fields.Add(new Field("文件", $"{a.Name}（{a.SizeText}）", _ => { }) { ReadOnly = true });
-                        row.Actions.Add(new("打开", () => booking.Open(a)));
-                        row.Actions.Add(new("移除", () => { d.Attachments.Remove(a); Build(); }));
-                    }
-                    f.Section("").Actions.Add(new("添加附件", async () =>
-                    {
-                        try
-                        {
-                            Contract.Require(d.Attachments.Count < BookingInfo.MaxAttachments, $"每个模块最多 {BookingInfo.MaxAttachments} 个附件。");
-                            if (await booking.Add() is { } added) { d.Attachments.Add(added); f.Error = ""; Build(); }
-                        }
-                        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { f.Error = e.Message; }
-                    }));
-                }
             }
             }
             Text(f.Section("备注"), b, "notes", "备注", 20000, "Multiline");

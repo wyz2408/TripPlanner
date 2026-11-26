@@ -21,14 +21,14 @@ function sample() {
     return call('read', fs.readFileSync(path.join(root, 'reference/handoff/杭州三日示例.trip'), 'utf8'));
 }
 
-test('桌面 v4 示例通过手机桥接接口升级为 v5，十一项行程与预算保持一致', () => {
+test('桌面 v4 示例通过手机桥接接口升级为 v6.1，十一项行程与预算保持一致', () => {
     const p = sample();
     const items = p.days.flatMap(d => d.items);
     assert.equal(items.length, 11);
     assert.equal(call('sum', p).total, 712);
-    assert.ok(items.filter(i => i.booking).every(i => typeof i.bookingInfo.confirmation === 'string'));
+    assert.ok(items.filter(i => i.booking).every(i => typeof i.bookingInfo.provider === 'string'));
     const text = call('write', p);
-    assert.equal(JSON.parse(text).version, 5);
+    assert.equal(JSON.parse(text).version, 6.1);
     assert.deepEqual(call('read', text), p);
 });
 test('六种模块、预订字段、跨日交通、逐程计价以及分币种折算', () => {
@@ -51,7 +51,7 @@ test('六种模块、预订字段、跨日交通、逐程计价以及分币种�
             item.legs.push(transfer);
         } else if (kind === 'stay') item.place = '车站酒店';
         else item.name = kind;
-        if (item.bookingInfo) Object.assign(item.bookingInfo, { provider: '预订平台', confirmation: 'AB123', contact: '前台', link: 'https://example.org/ticket', deadline: '2026-12-01' });
+        if (item.bookingInfo) Object.assign(item.bookingInfo, { provider: '预订平台', contact: '前台', deadline: '2026-12-01' });
         if (kind === 'checklist') item.checks.push({ text: '带证件', done: true });
         d.items.push(item);
     }
@@ -62,7 +62,7 @@ test('六种模块、预订字段、跨日交通、逐程计价以及分币种�
     const text = call('reportDetails', p, true, true)[transport.id];
     assert.match(text, /3 小时 30 分钟/);
     assert.match(text, /CA123/);
-    assert.match(text, /AB123/);
+    assert.match(text, /预订平台/);
     assert.match(text, /1,000.00/);
     delete p.settings.money.rates.JPY;
     assert.equal(call('sum', p).total, null);
@@ -72,7 +72,7 @@ test('无效时刻、超前版本及损坏文件在导入阶段拒绝', () => {
     const leg = p.days[0].items[0].legs[0];
     leg.arrival.time = '07:00';
     assert.throws(() => call('write', p));
-    assert.throws(() => call('read', '{"format":"trip-planner","version":6}'), /更新版本/);
+    assert.throws(() => call('read', '{"format":"trip-planner","version":6.2}'), /更新版本/);
     assert.throws(() => call('read', '{broken}'));
 });
 

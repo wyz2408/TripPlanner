@@ -105,25 +105,11 @@ final class Planner {
     }
     func read(_ data: Data) throws -> Field {
         guard data.count <= 10 << 20, let raw = String(data: data, encoding: .utf8) else { throw TripError("项目文件过大或编码无效") }
-        _ = try call("read", [.string(raw)])
-        let envelope = try JSONDecoder().decode(Field.self, from: data)
-        var project = envelope["project"]
-        if envelope["version"].number == 4 {
-            project["days"] = .array(project["days"].list.map { day in
-                var day = day
-                day["items"] = .array(day["items"].list.map { item in
-                    var item = item
-                    if item.map["booking"] != nil && item.map["bookingInfo"] == nil { item["bookingInfo"] = .object(Dictionary(uniqueKeysWithValues: ["provider","confirmation","contact","link","deadline"].map { ($0, Field.string("")) })) }
-                    return item
-                })
-                return day
-            })
-        }
-        return project
+        return try call("read", [.string(raw)])
     }
     func data(_ p: Field) throws -> Data {
-        _ = try call("write", [p])
-        return try JSONEncoder().encode(Field.object(["format":.string("trip-planner"), "version":.number(5), "project":p]))
+        let raw = try call("write", [p]).text
+        return Data(raw.utf8)
     }
 }
 

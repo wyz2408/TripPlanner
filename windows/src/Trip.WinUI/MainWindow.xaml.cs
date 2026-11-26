@@ -55,6 +55,10 @@ public sealed partial class MainWindow : Window
     public MainWindow(MainViewModel vm)
     {
         ViewModel = vm; InitializeComponent();
+        themeClock = DispatcherQueue.CreateTimer();
+        themeClock.Interval = TimeSpan.FromSeconds(1);
+        themeClock.Tick += (_, _) => vm.RefreshTheme();
+        Closed += (_, _) => themeClock.Stop();
         pdfIdle = DispatcherQueue.CreateTimer();
         pdfIdle.IsRepeating = false;
         pdfIdle.Interval = TimeSpan.FromMilliseconds(650);
@@ -114,8 +118,15 @@ public sealed partial class MainWindow : Window
         if (!ReferenceEquals(card.Background, background)) card.Background = background;
     }
     public void Report(string message) { ViewModel.Notice = message; }
+    readonly Microsoft.UI.Dispatching.DispatcherQueueTimer themeClock;
+
     void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(ViewModel.Theme))
+        {
+            if (ViewModel.Theme == "Scheduled") themeClock.Start();
+            else themeClock.Stop();
+        }
         if (e.PropertyName == nameof(ViewModel.Title)) QueuePdfWarmup();
         if (e.PropertyName == nameof(ViewModel.Notice)) UpdateToast();
         if (e.PropertyName == nameof(ViewModel.DayNotes)) UpdateDayNotes();
@@ -266,6 +277,61 @@ public sealed partial class MainWindow : Window
         if (visible) Motion.Fade(DayNotesText);
     }
     internal void ShowSettings() => OpenUtility(new SettingsPage(ViewModel, CloseUtility, () => ShowTutorial(CloseUtility)));
+    void OnHistory(object sender, RoutedEventArgs e) => ShowHistoryProjects();
+
+    void ShowHistoryProjects()
+    {
+        var page = new Grid { Padding = new Thickness(32, 24, 32, 24), RowSpacing = 28 };
+        page.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        page.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        var back = new Button { Content = "← 返回", HorizontalAlignment = HorizontalAlignment.Left };
+        back.Click += (_, _) => CloseUtility();
+        page.Children.Add(back);
+        page.Children.Add(new TextBlock { Text = "版本历史", FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center });
+        var projects = new StackPanel { Spacing = 10 };
+        projects.Children.Add(new TextBlock { Text = "选择项目", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        foreach (var project in ViewModel.Projects.Where(p => !p.Missing))
+        {
+            var choice = new Button
+            {
+                Content = new TextBlock { Text = project.Name, TextTrimming = TextTrimming.CharacterEllipsis },
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(14, 10, 14, 10)
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(choice, project.Name);
+            choice.Click += async (_, _) =>
+            {
+                if (!projects.IsHitTestVisible) return;
+                int revision = utilityRevision;
+                projects.IsHitTestVisible = false;
+                try
+                {
+                    if (ViewModel.Project?.S("id") != project.Id)
+                        await ViewModel.Execute("project|" + project.Id);
+                    else
+                        await ViewModel.Flush();
+                    if (utilityRevision == revision && ViewModel.Project?.S("id") == project.Id)
+                        OpenUtility(new HistoryPage(ViewModel, ShowHistoryProjects));
+                }
+                finally { projects.IsHitTestVisible = true; }
+            };
+            projects.Children.Add(choice);
+        }
+        if (projects.Children.Count == 1) projects.Children.Add(new TextBlock { Text = "暂无可查看的项目。" });
+        var scroll = new ScrollViewer
+        {
+            Content = projects,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            MaxWidth = 900
+        };
+        Grid.SetRow(scroll, 1);
+        page.Children.Add(scroll);
+        OpenUtility(page);
+    }
+
     void OnAppSettings(object sender, RoutedEventArgs e) => ShowSettings();
     TutorialGuide? tutorialGuide;
     TutorialWelcome? tutorialWelcome;

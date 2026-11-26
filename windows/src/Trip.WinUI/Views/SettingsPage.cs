@@ -17,17 +17,37 @@ public sealed class SettingsPage : Grid
         var body = new StackPanel { Spacing = 22, MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Stretch };
         body.Children.Add(new TextBlock { Text = "外观", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
         var theme = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24 };
-        foreach (var (mode, label, glyph) in new[] { ("System", "跟随系统", "\uE770"), ("Light", "浅色", "\uE706"), ("Dark", "深色", "\uE708") })
+        var times = new StackPanel { Spacing = 8, Margin = new Thickness(0, 10, 0, 0), Visibility = vm.Theme == "Scheduled" ? Visibility.Visible : Visibility.Collapsed };
+        var light = new TimePicker { Header = "切换为浅色", Time = vm.LightAt, ClockIdentifier = "24HourClock" };
+        var dark = new TimePicker { Header = "切换为深色", Time = vm.DarkAt, ClockIdentifier = "24HourClock" };
+        var timeFields = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+        timeFields.Children.Add(light);
+        timeFields.Children.Add(dark);
+        times.Children.Add(timeFields);
+        var error = new TextBlock();
+        var saveTimes = new Button { Content = "保存时间" };
+        saveTimes.Click += async (_, _) =>
+        {
+            if (light.Time == dark.Time) { error.Text = "浅色与深色的切换时间须不同。"; return; }
+            await vm.SetThemeTimes(light.Time, dark.Time);
+            error.Text = "已保存";
+        };
+        times.Children.Add(saveTimes);
+        times.Children.Add(error);
+        foreach (var (mode, label, glyph) in new[] { ("System", "跟随系统", "\uE770"), ("Light", "浅色", "\uE706"), ("Dark", "深色", "\uE708"), ("Scheduled", "定时", "\uE916") })
         {
             var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
             content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 17, VerticalAlignment = VerticalAlignment.Center });
             content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
             var radio = new RadioButton { Content = content, GroupName = "Appearance", Width = 158, IsChecked = vm.Theme == mode, Height = 32, MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(10, 0, 0, 0), Margin = new Thickness(0) };
-            radio.Checked += async (_, _) => await vm.SetTheme(mode);
+            radio.Checked += async (_, _) => { times.Visibility = mode == "Scheduled" ? Visibility.Visible : Visibility.Collapsed; await vm.SetTheme(mode); };
             theme.Children.Add(radio);
         }
-        body.Children.Add(Panel(theme));
-        body.SizeChanged += (_, _) => theme.Orientation = body.ActualWidth < 560 ? Orientation.Vertical : Orientation.Horizontal;
+        var appearance = new StackPanel();
+        appearance.Children.Add(theme);
+        appearance.Children.Add(times);
+        body.Children.Add(Panel(appearance));
+        body.SizeChanged += (_, _) => theme.Orientation = body.ActualWidth < 730 ? Orientation.Vertical : Orientation.Horizontal;
         body.Children.Add(new TextBlock { Text = "常用预约平台", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
         var manage = new Button();
         void Count() => manage.Content = $"管理常用平台（{vm.BookingPlatforms.Count}）";
@@ -113,7 +133,7 @@ public sealed class SettingsPage : Grid
         body.Children.Add(Panel(tutorial));
         body.Children.Add(new TextBlock { Text = "关于", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Margin = new Thickness(0, 24, 0, 0) });
         var about = new StackPanel { Spacing = 20 };
-        foreach (var (label, value) in new[] { ("软件名称", "旅行规划"), ("软件版本", "1.0.0"), ("项目格式", $".trip v{Trip.Core.Contract.Version} · 整合包 .trippack") })
+        foreach (var (label, value) in new[] { ("软件名称", "旅行规划"), ("软件版本", "1.0.0"), ("项目格式", $".trip v{Trip.Core.Contract.Version}") })
         {
             var row = new Grid { ColumnSpacing = 24 }; row.ColumnDefinitions.Add(new() { Width = new GridLength(100) }); row.ColumnDefinitions.Add(new());
             row.Children.Add(new TextBlock { Text = label, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });

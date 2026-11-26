@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Trip.Core;
@@ -14,21 +14,21 @@ public sealed record SearchHit(SearchKind Kind, string ProjectId, string DayId, 
 // in a title rank above matches in details, and the current project ranks first on ties.
 public static class ProjectSearch
 {
-    public delegate IEnumerable<(string Label, string Text)> ExtraFields(string projectId, string itemId);
     sealed record Candidate(SearchKind Kind, string ProjectId, string DayId, string ItemId, string Title, string Context, string Order, List<(string Label, string Text)> Fields);
 
     public static string Fold(string text) => text.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
     public static string[] Terms(string query) => Fold(query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Distinct().Take(8).ToArray();
 
-    public static List<SearchHit> Find(IEnumerable<JsonObject> projects, string query, string? currentProjectId = null, ExtraFields? extra = null, int limit = 40)
+    public static List<SearchHit> Find(IEnumerable<JsonObject> projects, string query, string? currentProjectId = null, int limit = 40)
     {
         var terms = Terms(query); if (terms.Length == 0) return [];
+        string whole = string.Join(" ", terms);
         var hits = new List<(SearchHit Hit, string Order)>();
-        foreach (var candidate in projects.SelectMany(p => Candidates(p, extra)))
+        foreach (var candidate in projects.SelectMany(Candidates))
         {
             var folded = candidate.Fields.Select(f => Fold(f.Text)).ToList();
             if (!terms.All(t => folded.Any(f => f.Contains(t, StringComparison.Ordinal)))) continue;
-            string title = Fold(candidate.Title); string whole = string.Join(" ", terms);
+            string title = Fold(candidate.Title);
             int score = title == whole ? 100 : title.StartsWith(terms[0], StringComparison.Ordinal) ? 70 : 0;
             score += terms.Count(t => title.Contains(t, StringComparison.Ordinal)) * 30;
             score += candidate.Kind switch { SearchKind.Item => 6, SearchKind.Day => 4, _ => 2 };
@@ -52,7 +52,7 @@ public static class ProjectSearch
         return "";
     }
 
-    static IEnumerable<Candidate> Candidates(JsonObject p, ExtraFields? extra)
+    static IEnumerable<Candidate> Candidates(JsonObject p)
     {
         string pid = p.S("id"), name = p.S("name"); var days = p.A("days").Objects().ToList();
         yield return new(SearchKind.Project, pid, "", "", name, days.Count == 0 ? "项目" : $"项目 · {days.Count} 天 · {days[0].S("date")} 起", "0",
@@ -70,7 +70,6 @@ public static class ProjectSearch
                 else if (b.S("type") != "stay") fields.Add(("地点", b.S("location")));
                 if (b.S("type") == "checklist") fields.AddRange(b.A("checks").Objects().Select(c => ("清单", c.S("text"))));
                 fields.AddRange([("备注", b.S("notes"))]); fields.AddRange(BookingInfo.Fields(b));
-                if (extra != null) fields.AddRange(extra(pid, b.S("id")));
                 string title = Planner.Title(b); if (string.IsNullOrWhiteSpace(title)) title = Contract.Types[b.S("type")];
                 yield return new(SearchKind.Item, pid, d.S("id"), b.S("id"), title, $"{name} · {dayLabel} · {d.S("city")} · {Contract.Types[b.S("type")]}", d.S("date") + "/" + index.ToString("D4"), fields);
             }

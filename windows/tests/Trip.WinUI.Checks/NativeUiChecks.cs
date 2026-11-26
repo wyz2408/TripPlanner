@@ -538,6 +538,10 @@ public static class NativeUiChecks
             await Task.Delay(200);
             if (vm.View != "budget" || guide.Step != 5) throw new Exception("打开预算页未进入导出步骤");
             ClickTarget("TutorialExport");
+            await Task.Delay(150);
+            var exportMenu = (MenuFlyout)((Button)root.FindName("TutorialExport")).Flyout;
+            var pdfItem = exportMenu.Items.OfType<MenuFlyoutItem>().Single(i => Equals(i.Tag, "pdf"));
+            ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(pdfItem).GetPattern(PatternInterface.Invoke)).Invoke();
             await Task.Delay(400);
             if (host.Content is not PdfPage preview || !All<TutorialGuide>(preview).Contains(guide) || guide.Step != 6) throw new Exception("引导卡未进入 PDF 预览");
             Invoke(GuideButton("完成教程"));
@@ -944,10 +948,10 @@ public static class NativeUiChecks
             }
             results.Add("PASS 项目设置：预算独占一行、币种与在线汇率同行、汇率两两成对");
 
-            var more = (DropDownButton)root.FindName("MoreActions");
+            var more = (Button)root.FindName("TutorialExport");
             var tags = ((MenuFlyout)more.Flyout).Items.OfType<MenuFlyoutItem>().Select(i => i.Tag as string).ToList();
-            if (!tags.SequenceEqual(["export-package", "export-trip", "ics", "history"])) throw new Exception("更多菜单缺少版本历史、日历或两种导出：" + string.Join(",", tags));
-            results.Add("PASS 更多菜单包含版本历史、日历导出、.trip 与整合包导出");
+            if (!tags.SequenceEqual(["pdf", "ics", "export-trip"])) throw new Exception("导出菜单选项不正确：" + string.Join(",", tags));
+            results.Add("PASS 导出菜单包含 PDF、.trip 和日历");
 
             // Calendar export with untimed modules: prompt, then jump to and open the first one.
             var firstUntimed = CalendarExport.Untimed(vm.Project!)[0];
@@ -973,7 +977,6 @@ public static class NativeUiChecks
             if (dialog == null) throw new Exception("模块编辑窗口未打开");
             var editor = Find<FormEditor>(dialog)!; var form = editor.Model; await Task.Delay(250);
             Field FieldOf(string label) => form.Sections.SelectMany(s => s.Fields).First(f => f.Label == label);
-            if (!All<Button>(editor).Any(b => b.Content as string == "添加附件")) throw new Exception("缺少添加附件按钮");
             FieldOf("取消 / 付款截止").Value = "2026-13-01"; if (FieldOf("取消 / 付款截止").Error == "") throw new Exception("截止日期未校验");
             FieldOf("取消 / 付款截止").Value = "2026-11-01";
             FieldOf("联系方式").Value = "HZ-88310"; FieldOf("预订平台 / 商家").Value = "携程";
@@ -992,8 +995,17 @@ public static class NativeUiChecks
             // History: delete a module, then restore the version opened at start.
             var victim = vm.Items[0].Id;
             await vm.Execute("item-delete|" + victim); await vm.Flush();
-            await vm.Execute("history"); await Task.Delay(400);
+            var historyNavigation = (Button)root.FindName("HistoryNavigation");
+            ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(historyNavigation).GetPattern(PatternInterface.Invoke)).Invoke();
+            await Task.Delay(250);
             var host = (ContentControl)root.FindName("UtilityHost");
+            var scroll = All<ScrollViewer>(host).First();
+            var choice = All<Button>(scroll).First();
+            var left = choice.TransformToVisual(host).TransformPoint(new Windows.Foundation.Point()).X;
+            if (left < 0 || left + choice.ActualWidth > host.ActualWidth)
+                throw new Exception("版本历史项目按钮超出可视范围");
+            ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(choice).GetPattern(PatternInterface.Invoke)).Invoke();
+            await Task.Delay(400);
             var page = host.Content as HistoryPage ?? throw new Exception("版本历史页面未打开");
             for (int i = 0; i < 40 && page.Entries.Count < 2; i++) await Task.Delay(50);
             if (page.Entries.Count < 2) throw new Exception("版本历史缺少打开时及修改后的版本：" + page.Entries.Count);
@@ -1009,18 +1021,10 @@ public static class NativeUiChecks
             await vm.Execute("redo");
             results.Add("PASS 版本历史列表、变化预览、恢复备份与撤销");
 
-            // Both export forms, then the package imports back as a copy with its attachment.
             var exportDir = Path.Combine(output, "exports"); Directory.CreateDirectory(exportDir);
-            var attachmentSource = Path.Combine(exportDir, "确认单.txt"); await File.WriteAllTextAsync(attachmentSource, "ok");
-            var bookedId = vm.Project!.Entries().First(e => Contract.HasBooking(e.Item)).Item.S("id");
-            var store = vm.Store;
-            await store.Local.SaveAttachments(vm.Project!.S("id"), bookedId, [await store.Local.Import(vm.Project!.S("id"), attachmentSource)]);
             var tripFile = Path.Combine(exportDir, "plain.trip"); await WorkspaceStore.AtomicWrite(tripFile, Contract.Write(vm.Project!));
-            if (!Contract.Write(Contract.Read(File.ReadAllText(tripFile))).Contains("\"version\": 6")) throw new Exception(".trip 导出格式错误");
-            var packFile = Path.Combine(exportDir, "bundle.trippack"); await TripPackage.Export(vm.Project!, store.Local, packFile);
-            int before = vm.Projects.Count; await vm.OpenPath(packFile); await Task.Delay(300);
-            if (vm.Projects.Count != before + 1 || !vm.Notice.Contains("1 个附件") || !vm.Notice.Contains("副本")) throw new Exception("整合包导入失败：" + vm.Notice);
-            results.Add("PASS 导出 .trip 与整合包，整合包导入为副本并带回附件");
+            if (!Contract.Write(Contract.Read(File.ReadAllText(tripFile))).Contains("\"version\": 6.1")) throw new Exception(".trip 导出格式错误");
+            results.Add("PASS 导出 .trip");
 
             // Budget charts play their entrance every time the budget page opens.
             vm.View = "itinerary"; await Task.Delay(300);

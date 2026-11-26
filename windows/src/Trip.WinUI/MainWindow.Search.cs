@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Input;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -9,7 +9,7 @@ using Windows.System;
 
 namespace Trip.WinUI;
 
-// Title-bar search across all projects, plus the version-history page.
+// Title-bar search across all projects.
 public sealed partial class MainWindow
 {
     Microsoft.UI.Dispatching.DispatcherQueueTimer? searchSettle;
@@ -28,7 +28,6 @@ public sealed partial class MainWindow
         PaneContent.SizeChanged += (_, _) => PositionSearch();
         Root.Loaded += (_, _) => { PositionSearch(); Root.XamlRoot.Changed += (_, _) => UpdateTitleBarRegions(); };
         ViewModel.FocusItemRequested += FocusItem;
-        ViewModel.HistoryRequested += () => OpenUtility(new HistoryPage(ViewModel, CloseUtility));
     }
 
     // Centre over the editing area to the right of the sidebar, as the page content is; keep clear

@@ -3,7 +3,6 @@ import UniformTypeIdentifiers
 
 extension UTType {
     static let itinerary = UTType(importedAs:"app.tripplanner.trip")
-    static let tripPackage = UTType(importedAs:"app.tripplanner.trippack")
 }
 struct ShareFile: Identifiable { let id = UUID(); let url: URL }
 struct ShareView: UIViewControllerRepresentable {
@@ -32,7 +31,7 @@ struct Home: View {
             } else {
                 List {
                     if library.trips.isEmpty {
-                        ContentUnavailableView("随身行程",systemImage:"map",description:Text("从文件导入旅行整合包，或新建一段行程。"))
+                        ContentUnavailableView("随身行程",systemImage:"map",description:Text("从文件导入旅行项目，或新建一段行程。"))
                     }
                     ForEach(library.trips) { trip in
                         let hits = search.isEmpty ? [] : trip.project["days"].list.flatMap { $0["items"].list }.filter { ($0.title + ((try? $0.json()) ?? "")).localizedCaseInsensitiveContains(search) }
@@ -55,7 +54,7 @@ struct Home: View {
         }
         .disabled(reading)
         .overlay { if reading { ProgressView("正在读取行程").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:14)) } }
-        .fileImporter(isPresented:$importing,allowedContentTypes:[.tripPackage,.itinerary]) { result in library.run { receive(try result.get()) } }
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.itinerary]) { result in library.run { receive(try result.get()) } }
         .onOpenURL { receive($0) }
         .alert("新建行程",isPresented:$creating) {
             TextField("行程名称",text:$name)
@@ -65,7 +64,7 @@ struct Home: View {
             } }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             Button("取消",role:.cancel) {}
         }
-        .confirmationDialog("删除此行程及其本地附件？",isPresented:Binding(get:{ remove != nil },set:{ if !$0 { remove = nil } }),titleVisibility:.visible) {
+        .confirmationDialog("删除此行程？",isPresented:Binding(get:{ remove != nil },set:{ if !$0 { remove = nil } }),titleVisibility:.visible) {
             Button("删除行程",role:.destructive) { if let remove { library.run { try library.remove(remove) } } }
         }
         .sheet(item:$review,onDismiss:{ library.cleanBlobs() }) { r in
@@ -74,7 +73,7 @@ struct Home: View {
                 if let merged = r.updated {
                     Button("更新已有行程") { library.run { try library.save(merged); current = merged.id; review = nil } }
                 } else {
-                    Text("两端的修改有冲突。采用文件版本时，手机当前的行程和票据会先保存为独立副本。")
+                    Text("两端的修改有冲突。采用文件版本时，手机当前的行程会先保存为独立副本。")
                     Button("采用文件版本，另存手机原稿") {
                         library.run { try library.replaceKeepingLocalCopy(r.incoming); current = r.incoming.id; review = nil }
                     }
@@ -91,7 +90,7 @@ struct Home: View {
         Task {
             defer { reading = false }
             do {
-                let imported = try await Task.detached(priority:.userInitiated) { try store.readPackage(url) }.value
+                let imported = try await Task.detached(priority:.userInitiated) { try store.readTrip(url) }.value
                 review = try store.review(imported)
                 if review == nil { current = imported.id }
             } catch { store.cleanBlobs(); store.message = error.localizedDescription }
@@ -208,7 +207,7 @@ struct Timeline: View {
                     if p["settings"]["features"]["budget"].flag { NavigationLink("预算") { Report(project:p,mode:"预算") } }
                     NavigationLink("预订汇总") { Report(project:p,mode:"预订") }
                     NavigationLink("导出 PDF") { PDFExport(project:p) }
-                    Button("分享旅行整合包") { exportPackage() }.disabled(packing)
+                    Button("分享旅行项目") { exportTrip() }.disabled(packing)
                     Button("复制行程") { library.run { _ = try library.copy(record); back() } }
                 } label:{ Image(systemName:"ellipsis.circle") }
             }
@@ -225,14 +224,13 @@ struct Timeline: View {
         }
         .onChange(of:selected) { _, id in UserDefaults.standard.set(id,forKey:"day." + p.id) }
         .sheet(item:$draft) { DraftView($0) }
-        .overlay { if packing { ProgressView("正在整理附件").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:14)) } }
         .sheet(item:$share) { file in ShareView(url:file.url).onDisappear { try? FileManager.default.removeItem(at:file.url) } }
         .sheet(isPresented:Binding(get:{ detail != nil },set:{ if !$0 { detail = nil } })) {
             if let id = detail?.id, let item = day["items"].list.first(where:{ $0.id == id }) {
                 ModuleDetail(record:record,item:item,day:day,save:{ try putItem($0,day:day.id) })
             }
         }
-        .confirmationDialog("删除后将一并移除此处的附件",isPresented:Binding(get:{ deletion != nil },set:{ if !$0 { deletion = nil } }),titleVisibility:.visible) {
+        .confirmationDialog("删除此模块？",isPresented:Binding(get:{ deletion != nil },set:{ if !$0 { deletion = nil } }),titleVisibility:.visible) {
             Button("确认删除",role:.destructive) { if let value = deletion { library.run {
                 var next = p
                 if value.map["items"] != nil { next["days"] = .array(days.filter { $0.id != value.id }); try persist(next); selected = next["days"].list.first?.id ?? "" }
@@ -302,24 +300,22 @@ struct Timeline: View {
         guard let first = days.first, let start = df.date(from:first["date"].text), let date = df.date(from:d["date"].text) else { return "" }
         return "Day " + String(Int(date.timeIntervalSince(start) / 86400) + NSDecimalNumber(decimal:p["settings"]["dayStart"].number ?? 1).intValue)
     }
-    func exportPackage() {
+    func exportTrip() {
         guard !packing else { return }
         packing = true
         let store = library, snapshot = record
         Task {
             defer { packing = false }
             do {
-                let url = try await Task.detached(priority:.userInitiated) { try store.writePackage(snapshot) }.value
-                do { try store.markExported(snapshot); share = ShareFile(url:url) }
-                catch { try? FileManager.default.removeItem(at:url); throw error }
+                let url = try store.export(snapshot)
+                share = ShareFile(url:url)
             } catch { store.message = error.localizedDescription }
         }
     }
-    func persist(_ project: Field,adding files:[DocumentFile] = []) throws {
+    func persist(_ project: Field) throws {
         guard let current = library.trips.first(where:{ $0.id == record.id }), current.project == record.project else { throw TripError("行程已更新，请重新打开编辑。") }
         var next = current
-        let ids = project.moduleIDs
-        next.project = project; next.files.removeAll { !ids.contains($0.itemId) }; next.files.append(contentsOf:files)
+        next.project = project
         try library.save(next)
         undo = Array((undo + [current]).suffix(20)); redo = []
     }
@@ -330,10 +326,7 @@ struct Timeline: View {
         copy["id"] = .string(UUID().uuidString)
         var items = a[i]["items"].list
         items.insert(copy,at:at+1); a[i]["items"] = .array(items); next["days"] = .array(a)
-        let files = record.files.filter { $0.itemId == item.id }.map { file in
-            var f = file; f.id = UUID().uuidString; f.itemId = copy.id; return f
-        }
-        try persist(next,adding:files)
+        try persist(next)
     }
     func restore(previous:Bool) {
         guard let next = previous ? undo.last : redo.last else { return }

@@ -48,7 +48,7 @@ public partial class App : Application
         }
 #endif
         var name = "TripPlanner.Native." + Environment.UserName.Replace('\\', '_');
-        var path = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(a => a.EndsWith(".trip", StringComparison.OrdinalIgnoreCase) || a.EndsWith(".trippack", StringComparison.OrdinalIgnoreCase));
+        var path = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(a => a.EndsWith(".trip", StringComparison.OrdinalIgnoreCase));
         instance = new Mutex(true, "Local\\" + name, out bool first);
         if (!first)
         {

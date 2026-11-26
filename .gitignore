@@ -37,7 +37,7 @@ Desktop.ini
 *.trip
 *.trippack
 !/reference/handoff/杭州三日示例.trip
-!/ios/TripPlannerTests/WindowsExchange.trippack
+!/ios/TripPlannerTests/WindowsExchange.trip
 .env
 .env.*
 !.env.example

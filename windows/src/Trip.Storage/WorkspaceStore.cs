@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -19,6 +19,8 @@ public sealed class Workspace
     public bool SidebarCollapsed { get; set; }
     public List<string> CollapsedFolders { get; set; } = [];
     public string Theme { get; set; } = "System";
+    public int LightAt { get; set; } = 420;
+    public int DarkAt { get; set; } = 1140;
     public List<string> BookingPlatforms { get; set; } = [];
 }
 public sealed class WorkspaceStore
@@ -44,7 +46,7 @@ public sealed class WorkspaceStore
     public Task BeginTutorial() => AtomicWrite(TutorialMarkerPath, "0");
     public Task CompleteTutorial() => AtomicWrite(TutorialMarkerPath, "1");
     static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-    // Portable layout: everything lives beside the program in data\ (workspace, history, attachments,
+    // Portable layout: everything lives beside the program in data\ (workspace, history,
     // temporary previews) and projects\ (new .trip files). Earlier versions used the user profile.
     public static string AppFolder => AppContext.BaseDirectory;
     public static string LegacyDataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TripPlanner.Native");
@@ -158,42 +160,14 @@ public sealed class WorkspaceStore
         Contract.Require(w.Format == "trip-native-workspace" && w.Version == 1 && w.Folders != null && w.Records != null && w.CollapsedFolders != null, "工作区格式不支持。");
         var folders = w.Folders!.Select(f => f.Id).ToHashSet(); Contract.Require(folders.Count == w.Folders!.Count && w.Folders.All(f => !string.IsNullOrWhiteSpace(f.Id) && !string.IsNullOrWhiteSpace(f.Name) && f.Name.Length <= 100));
         Contract.Require(w.Records!.Select(r => r.Id).Distinct().Count() == w.Records!.Count && w.Records.All(r => !string.IsNullOrWhiteSpace(r.Id) && Path.IsPathFullyQualified(r.Path) && (r.FolderId == null || folders.Contains(r.FolderId))));
-        Contract.Require(w.Theme is "System" or "Light" or "Dark");
+        Contract.Require(w.Theme is "System" or "Light" or "Dark" or "Scheduled");
+        Contract.Require(w.LightAt is >= 0 and < 1440 && w.DarkAt is >= 0 and < 1440 && w.LightAt != w.DarkAt);
     }
     Task Persist() { Contract.Require(!blocked, "项目目录无法读取，已暂停保存。"); ValidateWorkspace(State); return AtomicWrite(IndexPath, JsonSerializer.Serialize(State, Options)); }
     public async Task PersistWorkspace() { await gate.WaitAsync(); try { await Persist(); } finally { gate.Release(); } }
     public async Task<JsonObject> Open(string path)
     {
         await gate.WaitAsync(); try { Contract.Require(!blocked, "工作区损坏，请先修复工作区索引。"); path = Path.GetFullPath(path); var data = await ReadFile(path); var id = data.Project.S("id"); var old = State.Records.Find(r => r.Id == id); State.Records.RemoveAll(r => r.Id == id); State.Records.Add(new(id, path, old?.FolderId)); State.ActiveId = id; if (!sessionOwnsProjects) projects[id] = data.Project; fingerprints[id] = data.Hash; await Persist(); await Remember(data.Project, Contract.Write(data.Project), "open"); return data.Project.Copy(); } finally { gate.Release(); }
-    }
-    // Imports a Windows package: the project gets a new file in the projects folder, plus its attachments and
-    // history. A project already in this workspace is imported as a copy with new ids (attachments follow).
-    public async Task<PackageResult> ImportPackage(string path)
-    {
-        Contract.Require(!blocked, "工作区损坏，请先修复工作区索引。");
-        using var package = new TripPackage.Reader(path);
-        var source = package.Project; bool copied; JsonObject project; Dictionary<string, string> items;
-        await gate.WaitAsync(); try { copied = State.Records.Any(r => r.Id == source.S("id")) || projects.ContainsKey(source.S("id")); } finally { gate.Release(); }
-        if (copied) { project = Planner.Duplicate(source); items = source.Entries().Zip(project.Entries()).ToDictionary(x => x.First.Item.S("id"), x => x.Second.Item.S("id")); }
-        else { project = source.Copy(); items = project.Entries().ToDictionary(e => e.Item.S("id"), e => e.Item.S("id")); }
-        string pid = project.S("id"), name = SafeName(project.S("name")) + "-" + pid[..Math.Min(8, pid.Length)];
-        var target = Path.Combine(projectRoot, name + ".trip");
-        for (int n = 1; File.Exists(target); n++) target = Path.Combine(projectRoot, name + "-" + n + ".trip");
-        int attached = 0, history = 0;
-        if (!copied) { var entries = package.History(); await Local.History.Import(pid, entries); history = entries.Count; }
-        foreach (var group in package.Manifest.Attachments.Where(a => items.ContainsKey(a.ItemId)).GroupBy(a => items[a.ItemId]))
-        {
-            var files = new List<Attachment>();
-            foreach (var a in group.Take(BookingInfo.MaxAttachments))
-            {
-                await using var stream = package.OpenAttachment(a); if (stream == null) continue;
-                files.Add(await Local.Import(pid, stream, a.Name) with { Added = a.Added });
-            }
-            if (files.Count > 0) { await Local.SaveAttachments(pid, group.Key, files); attached += files.Count; }
-        }
-        await Save(project, saveAs: target);
-        await gate.WaitAsync(); try { State.ActiveId = pid; await Persist(); } finally { gate.Release(); }
-        return new(project.Copy(), attached, history, copied);
     }
     public async Task Save(JsonObject project, string? folderId = null, string? saveAs = null, bool overwriteConfirmed = false)
     {

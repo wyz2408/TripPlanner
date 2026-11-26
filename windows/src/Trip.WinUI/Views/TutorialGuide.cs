@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Collections.Specialized;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -132,7 +132,7 @@ public sealed class TutorialGuide : Grid, IDisposable
             3 => ("调整当天的顺序", "同一天有多项安排时，按住「拖动」就能上下换位。这里只标出你刚添加的那一项。", "找到拖动把手后，点击「下一步」"),
             4 => budget ? ("看看这趟旅行要花多少", "每项安排中填写的金额会汇总到这里，可以按类别和日期查看。", "点击「预算」")
                         : ("打开项目预算", "这个项目的预算已关闭。在项目设置中打开「启用预算」并保存，就能查看费用。", "点击「项目设置」"),
-            5 => ("预览行程单", "打开预览，看看行程在纸上是什么样子。", "点击右上角的「导出 PDF」"),
+            5 => ("预览行程单", "打开预览，看看行程在纸上是什么样子。", "打开右上角的「导出」菜单，再选择「导出PDF行程单」"),
             _ => ("保存这份行程单", "选好文档类型后，点击「保存 PDF」选择保存位置。也可以直接结束教程。", "需要文件时，点击上方的「保存 PDF」"),
         };
         useCurrent.Visibility = Step == 0 && vm.HasProject || Step == 1 && vm.HasDay ? Visibility.Visible : Visibility.Collapsed;

@@ -45,7 +45,7 @@ internal static class UiTests
             var trip = sample.Copy();
             var day = trip.A("days")[0]!.S("id");
             var item = Planner.Item("activity", trip, day);
-            var booking = new BookingDraft([], () => Task.FromResult<Attachment?>(null), _ => {}) { Platforms = reopened.State.BookingPlatforms };
+            var booking = new BookingDraft { Platforms = reopened.State.BookingPlatforms };
             var form = Forms.Item(trip, item, day, (_, _) => Task.CompletedTask, booking);
             form.Sections.SelectMany(s => s.Fields).Single(f => f.Label == "常用平台").Value = "酒店官网";
             Assert(item.O("bookingInfo").S("provider") == "酒店官网", "平台名称没有填入模块");
@@ -148,7 +148,16 @@ internal static class UiTests
             Field("分钟").Value = "61"; Field("时间安排").Value = "time";
             Assert(Field("时间安排").Value == "duration", "切换丢失未修正的错误输入");
             Field("分钟").Value = "20"; Field("时间安排").Value = "time";
+            Assert(f.Sections.SelectMany(x => x.Fields).All(x => x.Label != "出发行程日"), "未勾选跨天时不应显示出发行程日");
+            Field("出发时间").Value = "09:30";
+            Field("时间安排").Value = "period"; Field("时间段").Value = "上午";
+            Assert(Field("时间安排").RowGroup != Field("时间段").RowGroup, "时间安排和时间段应独占各自一行");
+            Field("时间安排").Value = "time";
+            Assert((string)Field("出发时间").Value == "09:30", "切回具体时间时应恢复草稿");
+            Field("跨天交通").Flag = true;
             Assert(f.Sections.SelectMany(x => x.Fields).Count(x => x.RowGroup == "departure") == 3, "出发日期、时间、时区未归为一行");
+            Field("时间安排").Value = "none";
+            Assert(f.Sections.SelectMany(x => x.Fields).All(x => !x.Label.EndsWith("行程日")), "未安排时无需选择交通日期");
         });
         test("预算关闭保留金额表单、分类展示保持原始数据", () =>
         {

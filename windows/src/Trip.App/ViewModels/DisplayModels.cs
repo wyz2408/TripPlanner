@@ -105,10 +105,10 @@ public static class ModulePresentation
                 var start = Contract.PointUtc(p, l.O("departure")); var end = Contract.PointUtc(p, l.O("arrival"));
                 if (start != null && end != null) { var span = (end - start)!.Value; time += "  ·  " + Planner.Duration((int)span.TotalMinutes); }
             }
-            return new TransportRow($"第 {i + 1} 程", l.S("from") + " → " + l.S("to"), string.Join(" · ", new[] { l.S("mode"), l.S("service"), l.S("seat") }.Where(x => x != "")), time, l["cost"] is JsonObject fare ? "金额：" + Planner.CostText(fare) : "", i > 0);
+            return new TransportRow(b["multiLeg"]?.GetValue<bool>() == true || b.A("legs").Count > 1 ? $"第 {i + 1} 程" : "交通信息", l.S("from") + " → " + l.S("to"), string.Join(" · ", new[] { l.S("mode"), l.S("service"), l.S("seat") }.Where(x => x != "")), time, l["cost"] is JsonObject fare ? "金额：" + Planner.CostText(fare) : "", i > 0);
         }).ToList();
     }
 }
 
 public record BudgetDetail(string Date, string Name, string Renminbi, string Original);
-public record BudgetCategory(string Label, string Renminbi, string Original, List<BudgetDetail> Items);
+public record BudgetCategory(string Label, List<BudgetDetail> Items);

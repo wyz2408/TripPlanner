@@ -9,18 +9,17 @@ namespace Trip.Storage;
 
 public sealed record RateInfo(string Source, string Date, DateTime Fetched);
 // Booking text kept locally by version 1 of this file, before .trip v5 held it; read once for migration.
-public sealed record LegacyBooking(string Provider = "", string Confirmation = "", string Contact = "", string Link = "", string Deadline = "", List<Attachment>? Attachments = null);
+public sealed record LegacyBooking(string Provider = "", string Confirmation = "", string Contact = "", string Link = "", string Deadline = "");
 public sealed class ProjectExtras
 {
     public string Format { get; set; } = "trip-planner-extras";
     public int Version { get; set; } = 2;
-    public Dictionary<string, List<Attachment>> Attachments { get; set; } = [];
     public RateInfo? Rates { get; set; }
     public Dictionary<string, LegacyBooking>? Bookings { get; set; }
 }
 
 // Per-project data that stays on this computer, beside the .trip file:
-// <data>/local/<hash of project id>/extras.json (attachment records, rate source), attachments/ and history/.
+// <data>/local/<hash of project id>/extras.json (rate source) and history/.
 public sealed class LocalData
 {
     readonly string root;
@@ -41,10 +40,6 @@ public sealed class LocalData
     // Project ids come from files and may hold any characters, so folders use a hash.
     public string Folder(string projectId) => Path.Combine(root, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(projectId)))[..32].ToLowerInvariant());
     string ExtrasPath(string projectId) => Path.Combine(Folder(projectId), "extras.json");
-    string AttachmentFolder(string projectId) => Path.Combine(Folder(projectId), "attachments");
-    public string AttachmentPath(string projectId, Attachment attachment) => Path.Combine(AttachmentFolder(projectId), attachment.File);
-    static bool ValidRecord(Attachment a) => a != null && a.Name.Length is > 0 and <= 260 && a.File != "" && Path.GetFileName(a.File) == a.File;
-
     ProjectExtras Load(string projectId)
     {
         if (cache.TryGetValue(projectId, out var extras)) return extras;
@@ -56,10 +51,6 @@ public sealed class LocalData
             {
                 extras = JsonSerializer.Deserialize<ProjectExtras>(File.ReadAllText(path), Options) ?? throw new InvalidDataException();
                 Contract.Require(extras.Format == "trip-planner-extras" && extras.Version is 1 or 2);
-                extras.Attachments ??= [];
-                // Version 1 kept attachments inside each booking record.
-                if (extras.Version == 1) foreach (var (item, booking) in extras.Bookings ?? []) if (booking?.Attachments is { Count: > 0 } files) extras.Attachments[item] = files;
-                foreach (var list in extras.Attachments.Values) Contract.Require(list != null && list.All(ValidRecord), "附件记录无效。");
                 extras.Version = 2;
             }
             catch (Exception e) when (e is JsonException or InvalidDataException or NotSupportedException)
@@ -75,8 +66,6 @@ public sealed class LocalData
     }
 
     // Synchronous snapshots for UI refreshes; the cache is only changed under the gate.
-    public IReadOnlyList<Attachment> Attachments(string projectId, string itemId) { lock (cache) return Load(projectId).Attachments.TryGetValue(itemId, out var list) ? [.. list] : []; }
-    public IReadOnlyDictionary<string, List<Attachment>> AllAttachments(string projectId) { lock (cache) return Load(projectId).Attachments.ToDictionary(x => x.Key, x => x.Value.ToList()); }
     public RateInfo? Rates(string projectId) { lock (cache) return Load(projectId).Rates; }
 
     async Task Change(string projectId, Action<ProjectExtras> change)
@@ -110,78 +99,6 @@ public sealed class LocalData
     // Booking text from version 1 local data, to move into the .trip file; cleared once moved.
     public IReadOnlyDictionary<string, LegacyBooking> LegacyBookings(string projectId) { lock (cache) return (Load(projectId).Bookings ?? []).Where(x => x.Value != null).ToDictionary(x => x.Key, x => x.Value); }
     public Task ClearLegacyBookings(string projectId) => Change(projectId, e => e.Bookings = null);
-
-    // Saves one module's attachment list and recycles files it no longer references.
-    public async Task SaveAttachments(string projectId, string itemId, IReadOnlyList<Attachment> attachments)
-    {
-        Contract.Require(attachments.Count <= BookingInfo.MaxAttachments && attachments.All(ValidRecord) && attachments.Select(a => a.Id).Distinct().Count() == attachments.Count, "附件记录无效。");
-        string[] dropped = [];
-        await Change(projectId, e =>
-        {
-            var keep = attachments.Select(a => a.File).ToHashSet();
-            dropped = e.Attachments.TryGetValue(itemId, out var old) ? old.Where(a => !keep.Contains(a.File)).Select(a => a.File).ToArray() : [];
-            if (attachments.Count == 0) e.Attachments.Remove(itemId); else e.Attachments[itemId] = [.. attachments];
-        });
-        foreach (var file in dropped) Recycle(Path.Combine(AttachmentFolder(projectId), file));
-    }
-
-    // Copies a file in; it stays unreferenced (and is cleaned up at the next start) until SaveAttachments.
-    public async Task<Attachment> Import(string projectId, string source, string? name = null)
-    {
-        var info = new FileInfo(source);
-        Contract.Require(info.Exists, "找不到所选文件。");
-        Contract.Require(info.Length <= BookingInfo.MaxAttachmentBytes, "单个附件不能超过 50 MB。");
-        await using var from = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-        return await Import(projectId, from, name ?? info.Name);
-    }
-    public async Task<Attachment> Import(string projectId, Stream content, string name)
-    {
-        name = Path.GetFileName(name); if (name.Length > 260) name = name[..260]; if (name == "") name = "附件";
-        string id = Guid.NewGuid().ToString("N"), extension = Path.GetExtension(name);
-        if (extension.Length > 16 || extension.Any(c => Path.GetInvalidFileNameChars().Contains(c))) extension = "";
-        var folder = AttachmentFolder(projectId); Directory.CreateDirectory(folder);
-        var target = Path.Combine(folder, id + extension); long size = 0;
-        try
-        {
-            await using var to = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true);
-            var buffer = new byte[81920]; int read;
-            while ((read = await content.ReadAsync(buffer)) > 0) { size += read; Contract.Require(size <= BookingInfo.MaxAttachmentBytes, "单个附件不能超过 50 MB。"); await to.WriteAsync(buffer.AsMemory(0, read)); }
-        }
-        catch { File.Delete(target); throw; }
-        return new(id, name, id + extension, size, DateTime.UtcNow);
-    }
-
-    // Attachments of a copied module or project: files are copied, never shared.
-    public async Task CopyAttachments(string fromProject, string toProject, IReadOnlyDictionary<string, string> itemIds)
-    {
-        var copies = new List<(string ItemId, List<Attachment> Files)>();
-        foreach (var (from, to) in itemIds)
-        {
-            var files = new List<Attachment>();
-            foreach (var a in Attachments(fromProject, from))
-            {
-                var path = AttachmentPath(fromProject, a); if (!File.Exists(path)) continue;
-                var imported = await Import(toProject, path, a.Name); files.Add(imported with { Added = a.Added });
-            }
-            if (files.Count > 0) copies.Add((to, files));
-        }
-        if (copies.Count > 0) await Change(toProject, e => { foreach (var (id, files) in copies) e.Attachments[id] = files; });
-    }
-
-    // At startup no undo history exists, so records of deleted modules and files never saved are orphans.
-    public async Task Prune(JsonObject project)
-    {
-        string projectId = project.S("id"); var items = project.Entries().Select(e => e.Item.S("id")).ToHashSet();
-        if (!Directory.Exists(Folder(projectId))) return;
-        HashSet<string> referenced = [];
-        await Change(projectId, e =>
-        {
-            foreach (var id in e.Attachments.Keys.Where(id => !items.Contains(id)).ToList()) e.Attachments.Remove(id);
-            referenced = e.Attachments.Values.SelectMany(x => x).Select(a => a.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        });
-        var folder = AttachmentFolder(projectId);
-        if (Directory.Exists(folder)) foreach (var file in Directory.GetFiles(folder)) if (!referenced.Contains(Path.GetFileName(file))) Recycle(file);
-    }
 
     public async Task DeleteProject(string projectId)
     {
@@ -267,17 +184,6 @@ public sealed class ProjectHistory
     }
 
     // Restores history brought in by a package; only into a project that has no history yet.
-    public async Task Import(string projectId, IReadOnlyList<(HistoryEntry Entry, string Raw)> entries)
-    {
-        await gate.WaitAsync();
-        try
-        {
-            if (entries.Count == 0 || Index(projectId).Count > 0) return;
-            foreach (var (entry, raw) in entries) await WorkspaceStore.AtomicWrite(FilePath(projectId, entry.Id), raw);
-            await WriteIndex(projectId, entries.Select(e => e.Entry).OrderBy(e => e.Time).ToList());
-        }
-        finally { gate.Release(); }
-    }
     public async Task Rename(string projectId, string entryId, string label)
     {
         await gate.WaitAsync();

@@ -191,6 +191,8 @@ public static class ExportService
             y += 10;
         }
         void Section(string title) => pendingSection = title;
+        double ModuleWidth(JsonObject item) => (width - 2 * SideMargin - CardOffset) * (item.S("type") == "transport" ? .86 : 1);
+
         List<CardLine> CardContent(JsonObject item, double cardWidth, bool wrapFields = true)
         {
             var lines = new List<CardLine>();
@@ -207,7 +209,7 @@ public static class ExportService
                 foreach (var (leg, index) in item.A("legs").Objects().Select((l, i) => (l, i)))
                 {
                     legNumber = index + 1;
-                    Field($"第{index + 1}程", leg.S("from") + " → " + leg.S("to"), before: index == 0 ? 0 : 9, color: HeadingInk);
+                    Field((item["multiLeg"]?.GetValue<bool>() == true || item.A("legs").Count > 1) ? $"第{index + 1}程" : "交通信息", leg.S("from") + " → " + leg.S("to"), before: index == 0 ? 0 : 9, color: HeadingInk);
                     Field("", string.Join(" · ", new[] { leg.S("mode"), leg.S("service"), leg.S("seat") }.Where(s => s != "")), before: 1, color: BodyInk);
                     var timing = leg.O("timing"); var depart = leg.O("departure"); var arrive = leg.O("arrival");
                     if (timing.S("mode") == "time")
@@ -250,7 +252,7 @@ public static class ExportService
             string accent = MixColor(previousAccent, outdoorAccent, .20);
             string outline = MixColor(CardStroke, outdoorOutline, .20);
             string divider = MixColor(RuleInk, outdoorOutline, .20);
-            double cardX = SideMargin + CardOffset, cardWidth = width - 2 * SideMargin - CardOffset;
+            double cardX = SideMargin + CardOffset, cardWidth = ModuleWidth(item);
             string type = Contract.Types[item.S("type")];
             double typeWidth = gfx.MeasureString(type, Font(ModuleTypeSize, true)).Width;
             double titleIndent = typeWidth + 12;
@@ -386,7 +388,7 @@ public static class ExportService
                 double required = 110;
                 if (options.Mode == "itinerary" && d.A("items").Objects().FirstOrDefault() is { } firstItem)
                 {
-                    double cw = width - 2 * SideMargin - CardOffset;
+                    double cw = ModuleWidth(firstItem);
                     double titleSpace = cw - 2 * CardInset - 12 - gfx.MeasureString(Contract.Types[firstItem.S("type")], Font(ModuleTypeSize, true)).Width - (firstItem.S("booking") is "pending" or "booked" ? 47 : 0);
                     var firstContent = CardContent(firstItem, cw);
                     double firstHeader = HeaderPadding + Wrap(Planner.Title(firstItem), ModuleTitleSize, true, titleSpace).Count * ModuleTitleLeading;

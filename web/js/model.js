@@ -2,7 +2,7 @@
 // Files written here must open unchanged in the Windows app, so validation mirrors the C# rules exactly.
 (function (root, factory) { const api = factory(); if (typeof module === 'object') module.exports = api; else root.TripModel = api; })(globalThis, () => {
 'use strict';
-const VERSION = 6, MAX_BYTES = 10 * 1024 * 1024, utf8 = new TextEncoder();
+const VERSION = 6.1, MAX_BYTES = 10 * 1024 * 1024, utf8 = new TextEncoder();
 const OLD = '该文件版本过旧，当前版本不支持打开。', NEWER = '该文件由更新版本的旅行规划创建，请升级软件后再打开。';
 const types = { activity: '景点与活动', transport: '交通', stay: '住宿', meal: '餐饮', note: '自由备注', checklist: '事项清单' };
 const currencies = { CNY: '人民币', JPY: '日元', GBP: '英镑', USD: '美元', EUR: '欧元', HKD: '港币', NZD: '新西兰元' };
@@ -88,7 +88,7 @@ function read(raw) {
     if (!Object.hasOwn(env, 'version') || typeof env.version === 'number' && env.version < 4) throw new TripError(OLD);
     if (typeof env.version === 'number' && env.version > VERSION) throw new TripError(NEWER);
   }
-  check(env.format === 'trip-planner' && ([4, 5, VERSION].includes(env.version)), '不支持此项目文件格式或版本。');
+  check(env.format === 'trip-planner' && ([4, 5, 6, VERSION].includes(env.version)), '不支持此项目文件格式或版本。');
   keys(env, ['format', 'version', 'project']); check(isObj(env.project));
   const p = clone(env.project);
   if (env.version === 4) upgrade(p);
@@ -144,6 +144,7 @@ function validateInternal(p) {
   const byId = Object.fromEntries(p.days.map(d => [d.id, d]));
   for (const d of p.days) for (const b of d.items) {
     check(isObj(b) && Object.hasOwn(types, b.type)); const type = b.type; const fields = ['id', 'type', 'notes'];
+    if (type === 'transport') for (const key of ['multiLeg', 'overnight']) if (Object.hasOwn(b, key)) { check(typeof b[key] === 'boolean'); fields.push(key); }
     fields.push(...(type === 'transport' ? ['legs'] : type === 'stay' ? ['place', 'action', 'schedule'] : type === 'checklist' ? ['name', 'location', 'schedule', 'checks'] : ['name', 'location', 'schedule']));
     if (type === 'stay' && hasCost(b) && Object.hasOwn(b, 'stayPeriod')) {
       fields.push('stayPeriod'); keys(b.stayPeriod, ['start', 'end']);

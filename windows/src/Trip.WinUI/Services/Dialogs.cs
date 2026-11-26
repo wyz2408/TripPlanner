@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Trip.App.ViewModels;
@@ -68,13 +68,9 @@ public sealed class Dialogs
     public void Error(string text) => NativeApp.Main.Report(text);
     public async Task<string?> OpenFile()
     {
-        var picker = new FileOpenPicker(); picker.FileTypeFilter.Add(".trip"); picker.FileTypeFilter.Add("." + Trip.Storage.TripPackage.Extension); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSingleFileAsync())?.Path;
+        var picker = new FileOpenPicker(); picker.FileTypeFilter.Add(".trip"); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSingleFileAsync())?.Path;
     }
-    public async Task<string?> OpenAnyFile()
-    {
-        var picker = new FileOpenPicker(); picker.FileTypeFilter.Add("*"); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSingleFileAsync())?.Path;
-    }
-    static string FileTypeName(string extension) => extension switch { "trip" => "旅行项目", "xlsx" => "Excel 工作簿", "ics" => "iCalendar 日历", "trippack" => "旅行整合包（Windows）", _ => "PDF 文档" };
+    static string FileTypeName(string extension) => extension switch { "trip" => "旅行项目", "xlsx" => "Excel 工作簿", "ics" => "iCalendar 日历", _ => "PDF 文档" };
     public async Task<string?> SaveFile(string name, string extension = "trip")
     {
         var picker = new FileSavePicker { SuggestedFileName = name, DefaultFileExtension = "." + extension }; picker.FileTypeChoices.Add(FileTypeName(extension), new List<string> { "." + extension }); WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(NativeApp.Main)); return (await picker.PickSaveFileAsync())?.Path;

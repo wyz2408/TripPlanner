@@ -1,19 +1,11 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Trip.Core;
 
-public sealed record Attachment(string Id, string Name, string File, long Size, DateTime Added)
-{
-    [JsonIgnore] public string SizeText => Size >= 1 << 20 ? $"{Size / 1048576d:0.0} MB" : $"{Math.Max(1, Size / 1024)} KB";
-}
-
-// Portable reservation fields. Attachments remain in the Windows package.
 public static class BookingInfo
 {
-    public const int MaxAttachments = 20;
-    public const long MaxAttachmentBytes = 50L * 1024 * 1024;
     public static readonly string[] Keys = ["provider", "contact", "deadline"];
     public static JsonObject Empty() => J.Obj(new { provider = "", contact = "", deadline = "" });
 
@@ -37,7 +29,7 @@ public static class BookingInfo
         foreach (var (key, label) in new[] { ("provider", "预订平台"), ("contact", "联系方式"), ("deadline", "截止日期") })
             if (info.S(key) != "") yield return (label, info.S(key));
     }
-    public static string Summary(JsonObject b, int attachments, DateOnly today)
+    public static string Summary(JsonObject b, DateOnly today)
     {
         var parts = new List<string>();
         if (b["bookingInfo"] is JsonObject info)
@@ -45,7 +37,6 @@ public static class BookingInfo
             if (info.S("provider") != "") parts.Add(info.S("provider"));
             if (info.S("deadline") != "") { var date = DateOnly.ParseExact(info.S("deadline"), "yyyy-MM-dd", CultureInfo.InvariantCulture); parts.Add($"截止 {date:MM-dd}" + (b.S("booking") == "pending" && date < today ? "（已过期）" : "")); }
         }
-        if (attachments > 0) parts.Add($"附件 {attachments}");
         return string.Join("  ·  ", parts);
     }
 }

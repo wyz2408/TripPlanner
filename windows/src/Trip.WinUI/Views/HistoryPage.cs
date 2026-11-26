@@ -39,7 +39,7 @@ public sealed class HistoryPage : Grid
         ColumnDefinitions.Add(new() { Width = new GridLength(320) }); ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
 
         var heading = new Grid { ColumnSpacing = 16 }; heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); heading.ColumnDefinitions.Add(new()); heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        var close = new Button { Content = "← 返回行程", VerticalAlignment = VerticalAlignment.Center }; close.Click += (_, _) => back(); heading.Children.Add(close);
+        var close = new Button { Content = "← 返回", VerticalAlignment = VerticalAlignment.Center }; close.Click += (_, _) => back(); heading.Children.Add(close);
         var titles = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         titles.Children.Add(new TextBlock { Text = "版本历史", FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
         titles.Children.Add(new TextBlock { Text = "每次保存自动记录（10 分钟内合并为一个版本），自动版本保留 30 天，命名的版本会一直保留。历史只保存在本机。", TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .72 });

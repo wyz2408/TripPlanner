@@ -1,4 +1,4 @@
-﻿using System.Net.Http;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json.Nodes;
 using Trip.Core;
@@ -28,8 +28,6 @@ internal static class FeatureTests
             var booked = sample.Copy(); var stay = booked.Entries().First(e => e.Item.S("type") == "stay").Item; stay.O("bookingInfo")["contact"] = "HZ-88310";
             var byCode = ProjectSearch.Find([booked], "hz-88310");
             Check(byCode.Count == 1 && byCode[0].ItemId == stay.S("id") && byCode[0].Snippet == "联系方式：HZ-88310", "应能按联系方式找到模块（不区分大小写）");
-            ProjectSearch.ExtraFields files = (pid, iid) => iid == stay.S("id") ? [("附件", "酒店确认单.pdf")] : [];
-            Check(ProjectSearch.Find([sample], "确认单", null, files).Single().ItemId == stay.S("id"), "应能按附件名找到模块");
             Check(ProjectSearch.Find([sample], "   ").Count == 0);
         });
 
@@ -133,83 +131,6 @@ internal static class FeatureTests
             Reject(() => BookingInfo.CheckDate("2026-13-01"), "YYYY-MM-DD");
         });
 
-        await testAsync("附件：保存、复制、清理孤立文件与旧版本地数据", async () =>
-        {
-            var dir = Path.Combine(output, "extras-" + Guid.NewGuid().ToString("N"));
-            try
-            {
-                var local = new LocalData(dir, path => { if (Directory.Exists(path)) Directory.Delete(path, true); else File.Delete(path); });
-                var p = sample.Copy(); string pid = p.S("id"); var item = p.Entries().First(e => e.Item.S("booking") == "booked").Item.S("id");
-                var source = Path.Combine(dir, "确认单.pdf"); Directory.CreateDirectory(dir); await File.WriteAllTextAsync(source, "%PDF-1.4 test");
-                var attachment = await local.Import(pid, source); var stray = await local.Import(pid, source);
-                Check(File.Exists(local.AttachmentPath(pid, attachment)) && attachment.Name == "确认单.pdf" && attachment.File.EndsWith(".pdf") && attachment.Size == 13);
-                await local.SaveAttachments(pid, item, [attachment]);
-                Check(new LocalData(dir).Attachments(pid, item).Single().Name == "确认单.pdf", "重新读取本地附件记录");
-                var copy = Planner.Duplicate(p); var map = p.Entries().Zip(copy.Entries()).ToDictionary(x => x.First.Item.S("id"), x => x.Second.Item.S("id"));
-                await local.CopyAttachments(pid, copy.S("id"), map);
-                var copied = local.Attachments(copy.S("id"), map[item]).Single(); Check(copied.File != attachment.File && File.Exists(local.AttachmentPath(copy.S("id"), copied)), "复制项目时复制附件文件");
-                await local.Prune(p); Check(!File.Exists(local.AttachmentPath(pid, stray)) && File.Exists(local.AttachmentPath(pid, attachment)), "未保存的导入文件应被清理");
-                var trimmed = p.Copy(); var e = trimmed.Entries().First(x => x.Item.S("id") == item); e.Day.A("items").Remove(e.Item);
-                await local.Prune(trimmed); Check(local.Attachments(pid, item).Count == 0 && !File.Exists(local.AttachmentPath(pid, attachment)), "模块删除后清理其附件");
-                await using (var big = new MemoryStream(new byte[BookingInfo.MaxAttachmentBytes + 1])) { try { await local.Import(pid, big, "big.bin"); throw new Exception("超过 50 MB 应拒绝"); } catch (InvalidDataException) { } }
-                // Version 1 local data kept booking text; it must still load and offer that text for moving into the .trip.
-                var old = "otherproject"; Directory.CreateDirectory(local.Folder(old));
-                await File.WriteAllTextAsync(Path.Combine(local.Folder(old), "extras.json"), """{"format":"trip-planner-extras","version":1,"bookings":{"item1":{"provider":"携程","confirmation":"OLD-1","contact":"","link":"","deadline":"","attachments":[{"id":"a1","name":"单.pdf","file":"a1.pdf","size":3,"added":"2026-11-01T00:00:00Z"}]}}}""");
-                var reloaded = new LocalData(dir);
-                Check(reloaded.LegacyBookings(old)["item1"].Confirmation == "OLD-1" && reloaded.Attachments(old, "item1").Single().File == "a1.pdf", "旧版本地数据应可读取");
-                await reloaded.ClearLegacyBookings(old); Check(new LocalData(dir).LegacyBookings(old).Count == 0 && new LocalData(dir).Attachments(old, "item1").Count == 1, "迁移后清除旧文字并保留附件");
-                await File.WriteAllTextAsync(Path.Combine(local.Folder(pid), "extras.json"), "{broken"); var recovered = new LocalData(dir);
-                Check(recovered.Attachments(pid, item).Count == 0 && Directory.GetFiles(local.Folder(pid), "extras.json.*.bad").Length == 1, "损坏的本地数据应另存为 .bad 而不是覆盖");
-            }
-            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
-        });
-
-        await testAsync("整合包：导出、导入、附件与历史、重复导入为副本、损坏拒绝", async () =>
-        {
-            var dir = Path.Combine(output, "package-" + Guid.NewGuid().ToString("N"));
-            try
-            {
-                var a = new WorkspaceStore(Path.Combine(dir, "a", "data"), Path.Combine(dir, "a", "projects"));
-                var p = sample.Copy(); var item = p.Entries().First(e => e.Item.S("booking") == "booked").Item; item.O("bookingInfo")["contact"] = "PKG-1";
-                var stay = p.Entries().First(e => e.Item.S("type") == "stay" && e.Item.S("action") == "入住").Item;
-                stay["stayPeriod"] = J.Obj(new { start = p.A("days")[0]!.S("id"), end = p.A("days")[2]!.S("id") });
-                stay["cost"] = J.Obj(new { amount = 88.01m, basis = "total", currency = "CNY" });
-                await a.Save(p); p["notes"] = "第二版"; await a.Save(p);
-                var source = Path.Combine(dir, "票.pdf"); await File.WriteAllTextAsync(source, "ticket");
-                var file = await a.Local.Import(p.S("id"), source); await a.Local.SaveAttachments(p.S("id"), item.S("id"), [file]);
-                var package = Path.Combine(dir, "杭州.trippack"); await TripPackage.Export(p, a.Local, package);
-                using (var zip = System.IO.Compression.ZipFile.OpenRead(package))
-                    Check(zip.GetEntry("project.trip") != null && zip.GetEntry("manifest.json") != null && zip.GetEntry("attachments/" + file.File) != null && zip.GetEntry("history/index.json") != null, "整合包结构");
-
-                var b = new WorkspaceStore(Path.Combine(dir, "b", "data"), Path.Combine(dir, "b", "projects"));
-                var result = await b.ImportPackage(package);
-                Check(!result.Copied && result.Project.S("id") == p.S("id") && result.Attachments == 1 && result.History >= 1, $"导入结果 {result.Attachments}/{result.History}");
-                var imported = b.Local.Attachments(p.S("id"), item.S("id")).Single();
-                Check(File.ReadAllText(b.Local.AttachmentPath(p.S("id"), imported)) == "ticket" && imported.Name == "票.pdf", "附件内容应一致");
-                Check(b.State.Records.Single().Path.StartsWith(Path.Combine(dir, "b", "projects")) && b.Projects[p.S("id")].Entries().Any(e => e.Item["bookingInfo"]?["contact"]?.GetValue<string>() == "PKG-1"), "项目文件放入软件目录且保留预订信息");
-                Check((await b.Local.History.List(p.S("id"))).Count == result.History, "历史版本随整合包导入");
-
-                var again = await b.ImportPackage(package);
-                Check(again.Copied && again.Project.S("id") != p.S("id") && again.Attachments == 1 && b.State.Records.Count == 2, "重复导入应作为副本");
-                Check(Planner.Rows(again.Project).SequenceEqual(Planner.Rows(p)), "整合包复制后住宿分摊的日期和金额应一致");
-                Check(again.Project.Entries().Single(e => e.Item.ContainsKey("stayPeriod")).Item.O("stayPeriod").S("end") == again.Project.A("days")[2]!.S("id"), "副本离店日必须引用副本的行程日");
-                var copyItem = again.Project.Entries().First(e => e.Item["bookingInfo"]?["contact"]?.GetValue<string>() == "PKG-1").Item;
-                Check(b.Local.Attachments(again.Project.S("id"), copyItem.S("id")).Count == 1, "副本的附件按新 ID 关联");
-
-                var broken = Path.Combine(dir, "broken.trippack"); await File.WriteAllTextAsync(broken, "not a zip");
-                await RejectAsync(() => b.ImportPackage(broken), "损坏");
-                var foreign = Path.Combine(dir, "foreign.trippack");
-                using (var zip = System.IO.Compression.ZipFile.Open(foreign, System.IO.Compression.ZipArchiveMode.Create))
-                {
-                    using (var w = new StreamWriter(zip.CreateEntry("manifest.json").Open())) w.Write("""{"format":"other","version":1,"app":"x","created":"2026-11-01T00:00:00Z","projectId":"x","projectName":"x","attachments":[],"historyEntries":0}""");
-                    using (var w = new StreamWriter(zip.CreateEntry("../evil.txt").Open())) w.Write("x");
-                }
-                await RejectAsync(() => b.ImportPackage(foreign), "不是旅行规划整合包");
-                Check(!File.Exists(Path.Combine(dir, "b", "evil.txt")) && !File.Exists(Path.Combine(dir, "evil.txt")), "不得写出包外路径");
-            }
-            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
-        });
-
         await testAsync("数据迁移到软件目录：项目、本机数据和教程状态", async () =>
         {
             var dir = Path.Combine(output, "migrate-" + Guid.NewGuid().ToString("N"));
@@ -218,8 +139,6 @@ internal static class FeatureTests
                 string legacyData = Path.Combine(dir, "old-data"), legacyProjects = Path.Combine(dir, "old-projects"), elsewhere = Path.Combine(dir, "mine");
                 var old = new WorkspaceStore(legacyData, legacyProjects); var a = sample.Copy(); var b = Planner.Duplicate(sample);
                 await old.Save(a); await old.Save(b, saveAs: Path.Combine(elsewhere, "自选位置.trip")); await old.CompleteTutorial();
-                var attachment = Path.Combine(dir, "单.pdf"); await File.WriteAllTextAsync(attachment, "x");
-                var item = a.Entries().First().Item.S("id"); await old.Local.SaveAttachments(a.S("id"), item, [await old.Local.Import(a.S("id"), attachment)]);
                 var recycled = new List<string>();
                 var store = new WorkspaceStore(Path.Combine(dir, "app", "data"), Path.Combine(dir, "app", "projects"));
                 var notice = store.MigrateLegacy(legacyData, legacyProjects, (path, folder) => recycled.Add(path));
@@ -229,7 +148,6 @@ internal static class FeatureTests
                 var moved = store.State.Records.First(r => r.Id == a.S("id")).Path;
                 Check(moved.StartsWith(Path.Combine(dir, "app", "projects")) && File.Exists(moved), "默认位置的项目应移到软件目录");
                 Check(store.State.Records.First(r => r.Id == b.S("id")).Path == Path.Combine(elsewhere, "自选位置.trip"), "用户自选位置的项目保持不动");
-                var migrated = store.Local.Attachments(a.S("id"), item).Single(); Check(File.Exists(store.Local.AttachmentPath(a.S("id"), migrated)), "本机附件应一起迁移");
                 Check(recycled.Contains(legacyData) && recycled.Any(p => p.StartsWith(legacyProjects)), "旧文件迁移后移入回收站");
                 Check(store.MigrateLegacy(legacyData, legacyProjects, (_, _) => { }) == null, "已有新数据时不重复迁移");
             }
