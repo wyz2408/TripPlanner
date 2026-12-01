@@ -129,12 +129,46 @@ public sealed class MainViewModel : ObservableObject
     public MainViewModel(WorkspaceStore store, Dialogs dialogs) { this.store = store; this.dialogs = dialogs; ActionCommand = new AsyncRelayCommand<string>(Execute); }
     public async Task Initialize(string? path)
     {
-        try { var notices = await store.Load(); foreach (var loaded in store.TakeLoadedProjects()) { var p = await MoveLegacyBookings(loaded); var loadedSession = new EditSession(p); loadedSession.Suspend(); sessions[p.S("id")] = loadedSession; } SidebarVisible = !store.State.SidebarCollapsed; RefreshTheme(); OnPropertyChanged(nameof(Theme)); if (path != null) await OpenPath(path); else SelectProject(store.State.ActiveId ?? sessions.Keys.FirstOrDefault()); Notice = string.Join("\n", notices); Refresh(); }
-        catch (Exception e) { Notice = e.Message; Refresh(); }
+        try
+        {
+            var (loaded, notices) = await Task.Run(async () =>
+            {
+                var messages = await store.Load();
+                var prepared = new Dictionary<string, EditSession>();
+                foreach (var loadedProject in store.TakeLoadedProjects())
+                {
+                    var project = await MoveLegacyBookings(loadedProject, messages);
+                    var id = project.S("id");
+                    var state = new EditSession(project);
+                    if (path != null || id != store.State.ActiveId) state.Suspend();
+                    prepared.Add(id, state);
+                }
+                return (prepared, messages);
+            });
+            foreach (var (id, state) in loaded) sessions[id] = state;
+            SidebarVisible = !store.State.SidebarCollapsed;
+            RefreshTheme();
+            OnPropertyChanged(nameof(Theme));
+            if (path != null) await OpenPath(path);
+            else SelectProject(store.State.ActiveId ?? sessions.Keys.FirstOrDefault());
+            Notice = string.Join("\n", notices);
+        }
+        catch (Exception error) { Notice = error.Message; Refresh(); }
     }
-    void SelectProject(string? id) { session?.Suspend(); session = id != null && sessions.TryGetValue(id, out var s) ? s : null; session?.Activate(); activeDay = Project?.A("days").FirstOrDefault()?.S("id") ?? ""; selectedItem = ""; view = "itinerary"; store.State.ActiveId = id; Refresh(); }
+    void SelectProject(string? id)
+    {
+        var next = id != null ? sessions.GetValueOrDefault(id) : null;
+        if (!ReferenceEquals(session, next)) session?.Suspend();
+        session = next;
+        session?.Activate();
+        activeDay = Project?.A("days").FirstOrDefault()?.S("id") ?? "";
+        selectedItem = "";
+        view = "itinerary";
+        store.State.ActiveId = id;
+        Refresh();
+    }
     // Booking text that the previous version kept locally moves into the project file (.trip v5).
-    async Task<JsonObject> MoveLegacyBookings(JsonObject project)
+    async Task<JsonObject> MoveLegacyBookings(JsonObject project, List<string> notices)
     {
         var legacy = store.Local.LegacyBookings(project.S("id")); if (legacy.Count == 0) return project;
         var p = project.Copy();
@@ -146,7 +180,7 @@ public sealed class MainViewModel : ObservableObject
                 info["deadline"] = BookingInfo.IsDate(old.Deadline) ? old.Deadline : "";
             }
         try { Contract.Validate(p); await store.Save(p); await store.Local.ClearLegacyBookings(p.S("id")); return p; }
-        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { Notice = e.Message; return project; }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { notices.Add(e.Message); return project; }
     }
     public async Task OpenPath(string path)
     {
@@ -230,9 +264,11 @@ public sealed class MainViewModel : ObservableObject
     {
         budgetDirty = false; ClearBudgetRows(); if (Project == null) return; var p = Project; var rows = Planner.Rows(p); foreach (var r in rows) CostRows.Add(r); var sum = Planner.Sum(p, rows); string Money(decimal? n) => n.HasValue ? $"¥ {n:N2}" : "汇率待填写"; BudgetTotal = Money(sum.Total); BudgetLimit = p.Money()["budget"] == null ? "未设置" : Money(p.Money().N("budget")); BudgetRemaining = p.Money()["budget"] == null || sum.Total == null ? "—" : Money(p.Money().N("budget") - sum.Total); CurrencyTotals = string.Join("     ", sum.Currencies.Select(x => $"{x.Key} {x.Value:N2}")); RateWarning = sum.Missing.Length == 0 ? "" : "缺少 " + string.Join("、", sum.Missing) + " 兑人民币汇率，合计与图表待填写。";
         // Same hue per category as the timeline cards (activity, transport, stay, meal, note, checklist).
-        string[] colors = ["#5E9A6E", "#3A78BE", "#8C72B3", "#C0924A", "#7489A6", "#4F978A"]; int i = 0; foreach (var c in Contract.Types.Values) { var t = Planner.Sum(p, rows.Where(r => r.Category == c)); Categories.Add(new(c, t.Total, string.Join("\n", t.Currencies.Select(x => $"{x.Key} {x.Value:N2}")), colors[i++])); }
-        foreach (var d in p.A("days").Objects()) { var t = Planner.Sum(p, rows.Where(r => r.Date == d.S("date"))); DailyCosts.Add(new(d.S("date") + " · " + d.S("city"), t.Total, string.Join("\n", t.Currencies.Select(x => $"{x.Key} {x.Value:N2}")), "#3A78BE")); }
-        foreach (var category in rows.GroupBy(r => r.Category))
+        var byCategory = rows.ToLookup(r => r.Category);
+        var byDate = rows.ToLookup(r => r.Date);
+        string[] colors = ["#5E9A6E", "#3A78BE", "#8C72B3", "#C0924A", "#7489A6", "#4F978A"]; int i = 0; foreach (var c in Contract.Types.Values) { var t = Planner.Sum(p, byCategory[c]); Categories.Add(new(c, t.Total, string.Join("\n", t.Currencies.Select(x => $"{x.Key} {x.Value:N2}")), colors[i++])); }
+        foreach (var d in p.A("days").Objects()) { var t = Planner.Sum(p, byDate[d.S("date")]); DailyCosts.Add(new(d.S("date") + " · " + d.S("city"), t.Total, string.Join("\n", t.Currencies.Select(x => $"{x.Key} {x.Value:N2}")), "#3A78BE")); }
+        foreach (var category in byCategory)
         {
             string Rmb(decimal? amount) => amount.HasValue ? $"RMB {amount:N2}" : "汇率待填写";
             BudgetDetails.Add(new(category.Key,
@@ -242,14 +278,21 @@ public sealed class MainViewModel : ObservableObject
     }
     static (JsonObject Day, JsonObject Item) FindEntry(JsonObject p, string id) { foreach (var entry in p.Entries()) if (entry.Item.S("id") == id) return entry; throw new InvalidDataException("找不到该模块，可能已被删除。"); }
     static JsonObject FindItem(JsonObject p, string id) => FindEntry(p, id).Item;
-    void Mutate(Action<JsonObject> change) { session!.Apply(change); Changed(); }
+    void Mutate(Action<JsonObject> change, Action? afterApply = null)
+    {
+        bool changed = session!.Apply(change);
+        afterApply?.Invoke();
+        if (changed) Changed();
+        else if (afterApply != null) Refresh();
+    }
     void SetCheck(string id, int index, bool value)
     {
         try
         {
-            session!.Apply(p => FindItem(p, id).A("checks")[index]!["done"] = value);
+            if (!session!.Apply(p => FindItem(p, id).A("checks")[index]!["done"] = value)) return;
             var project = Project!; pending[project.S("id")] = project.Copy(); Status = "未保存 · 正在准备保存";
             RefreshContent(refreshSummaries: false);
+            OnPropertyChanged(nameof(Project));
             OnPropertyChanged(nameof(CanUndo)); OnPropertyChanged(nameof(CanRedo)); ScheduleSave();
         }
         catch (Exception e) { Notice = e.Message; RefreshContent(refreshSummaries: false); }
@@ -289,8 +332,24 @@ public sealed class MainViewModel : ObservableObject
     async Task SaveAs(string? id = null)
     {
         var p = id != null ? sessions[id].Project : Project; if (p == null) return; debounce?.Cancel(); var file = await dialogs.SaveFile(WorkspaceStore.SafeName(p.S("name"))); if (file == null) { if (pending.Count > 0) ScheduleSave(); return; }
-        await saveGate.WaitAsync(); try { await store.Save(p, saveAs: file, overwriteConfirmed: true); pending.Remove(p.S("id")); Status = "已保存"; Notice = ""; Refresh(); } finally { saveGate.Release(); }
-        if (pending.Count > 0) ScheduleSave();
+        var projectId = p.S("id");
+        await saveGate.WaitAsync();
+        try
+        {
+            var pendingAtStart = pending.GetValueOrDefault(projectId);
+            var snapshot = pendingAtStart ?? sessions[projectId].Project;
+            await store.Save(snapshot, saveAs: file, overwriteConfirmed: true);
+            if (pendingAtStart != null && ReferenceEquals(pending.GetValueOrDefault(projectId), pendingAtStart))
+                pending.Remove(projectId);
+            if (pending.Count == 0) Status = "已保存";
+            Notice = "";
+            Refresh();
+        }
+        finally
+        {
+            saveGate.Release();
+            if (pending.Count > 0) ScheduleSave();
+        }
     }
     void EditItem(string id) { var entry = FindEntry(Project!, id); dialogs.Show(Forms.Item(Project!, entry.Item.Copy(), entry.Day.S("id"), SaveItem, new BookingDraft { Platforms = BookingPlatforms })); }
     static void ReplaceWith(JsonObject target, JsonObject source) { foreach (var key in target.Select(x => x.Key).ToList()) target.Remove(key); foreach (var prop in source) target[prop.Key] = prop.Value?.DeepClone(); }
@@ -363,7 +422,7 @@ public sealed class MainViewModel : ObservableObject
     }
     Task SaveItem(JsonObject b, string targetId)
     {
-        Mutate(p => { var target = p.A("days").Objects().First(d => d.S("id") == targetId); var existing = p.Entries().FirstOrDefault(x => x.Item.S("id") == b.S("id")); int index = existing.Item == null ? -1 : existing.Day.A("items").IndexOf(existing.Item); existing.Day?.A("items").Remove(existing.Item); if (existing.Day == target && index >= 0) target.A("items").Insert(index, b.DeepClone()); else target.A("items").Add(b.DeepClone()); }); activeDay = targetId; selectedItem = b.S("id"); Refresh(); return Task.CompletedTask;
+        Mutate(p => { var target = p.A("days").Objects().First(d => d.S("id") == targetId); var existing = p.Entries().FirstOrDefault(x => x.Item.S("id") == b.S("id")); int index = existing.Item == null ? -1 : existing.Day.A("items").IndexOf(existing.Item); existing.Day?.A("items").Remove(existing.Item); if (existing.Day == target && index >= 0) target.A("items").Insert(index, b.DeepClone()); else target.A("items").Add(b.DeepClone()); }, () => { activeDay = targetId; selectedItem = b.S("id"); }); return Task.CompletedTask;
     }
     public void Reorder(string id, string? before)
     {
@@ -421,12 +480,12 @@ public sealed class MainViewModel : ObservableObject
                     // Duplicate keeps module order, so ids pair up by position.
                     sessions[copy.S("id")] = new(copy); SelectProject(copy.S("id")); break;
                 case "project-save-as": await SaveAs(arg); break;
-                case "project-delete": if (await dialogs.Confirm("删除项目", "项目文件将移入系统回收站，是否继续？")) { await Flush(); await store.Delete(arg); sessions.Remove(arg); if (Project?.S("id") == arg) SelectProject(store.State.ActiveId); Refresh(); } break;
+                case "project-delete": if (await dialogs.Confirm("删除项目", "项目文件将移入系统回收站，是否继续？")) { await Flush(); await store.Delete(arg); sessions.Remove(arg); if (Project?.S("id") == arg) SelectProject(store.State.ActiveId); else Refresh(); } break;
                 case "tab": View = arg; break;
                 // An empty history must not mark the project dirty or rewrite its file.
                 case "undo": if (CanUndo) { session!.History(true); Changed(); } break;
                 case "redo": if (CanRedo) { session!.History(false); Changed(); } break;
-                case "day-new": if (Project != null) { var date = Project.A("days").Count == 0 ? DateOnly.FromDateTime(DateTime.Today) : J.Date(Project.A("days").Last()!.S("date")).AddDays(1); var d = Planner.Day(date.ToString("yyyy-MM-dd"), ""); dialogs.Show(Forms.Day(d, x => { Mutate(p => p.A("days").Add(x.DeepClone())); activeDay = x.S("id"); Refresh(); return Task.CompletedTask; }, "新增行程日")); } break;
+                case "day-new": if (Project != null) { var date = Project.A("days").Count == 0 ? DateOnly.FromDateTime(DateTime.Today) : J.Date(Project.A("days").Last()!.S("date")).AddDays(1); var d = Planner.Day(date.ToString("yyyy-MM-dd"), ""); dialogs.Show(Forms.Day(d, x => { Mutate(p => p.A("days").Add(x.DeepClone()), () => activeDay = x.S("id")); return Task.CompletedTask; }, "新增行程日")); } break;
                 case "day-edit": if (Day != null) dialogs.Show(Forms.Day(Day.Copy(), x => { Mutate(p => { var ds = p.A("days"); var old = ds.Objects().First(d => d.S("id") == x.S("id")); ds[ds.IndexOf(old)] = x.DeepClone(); }); return Task.CompletedTask; }, "编辑行程日")); break;
                 case "day-delete": if (Day != null && await dialogs.Confirm("删除行程日", $"删除 {Day.S("date")} · {Day.S("city")} 及当天全部安排？有关联交通时将拒绝删除。")) Mutate(p => { var ds = p.A("days"); ds.Remove(ds.Objects().First(d => d.S("id") == activeDay)); }); break;
                 case "previous": case "next": var index = Days.ToList().FindIndex(d => d.Id == activeDay) + (action == "next" ? 1 : -1); if (index >= 0 && index < Days.Count) SelectedDay = Days[index]; break;
@@ -434,8 +493,16 @@ public sealed class MainViewModel : ObservableObject
                 case "item-edit": if (arg != "") EditItem(arg); break;
                 case "up": case "down": if (arg != "") Mutate(p => { var entries = FindEntry(p, arg); var items = entries.Day.A("items"); var i = items.IndexOf(entries.Item); var target = i + (action == "up" ? -1 : 1); if (target >= 0 && target < items.Count) { items.RemoveAt(i); items.Insert(target, entries.Item); } }); break;
                 case "item-delete": if (arg != "") { Mutate(p => { var e = FindEntry(p, arg); e.Day.A("items").Remove(e.Item); }); Notice = "模块已删除，可按 Ctrl+Z 撤销"; } break;
-                case "item-copy": if (arg != "") { var copyId = J.Id(); Mutate(p => { var e = FindEntry(p, arg); var b = e.Item.Copy(); b["id"] = copyId; e.Day.A("items").Insert(e.Day.A("items").IndexOf(e.Item) + 1, b); }); RefreshContent(); } break;
-                case "item-move": if (arg != "") dialogs.Show(Forms.Choose("移动模块", "目标行程日", Days.Select(d => new Choice(d.Id, d.Date + " · " + d.City)).ToList(), activeDay, target => { Mutate(p => { var e = FindEntry(p, arg); var d = p.A("days").Objects().First(x => x.S("id") == target); Planner.Reanchor(p, e.Item, e.Day, d); e.Day.A("items").Remove(e.Item); d.A("items").Add(e.Item); }); activeDay = target; Refresh(); return Task.CompletedTask; })); break;
+                case "item-return":
+                    Mutate(p =>
+                    {
+                        var entry = FindEntry(p, arg);
+                        var items = entry.Day.A("items");
+                        items.Insert(items.IndexOf(entry.Item) + 1, Planner.ReturnTransport(entry.Item, entry.Day.S("id")));
+                    });
+                    break;
+                case "item-copy": if (arg != "") { var copyId = J.Id(); Mutate(p => { var e = FindEntry(p, arg); var b = e.Item.Copy(); b["id"] = copyId; e.Day.A("items").Insert(e.Day.A("items").IndexOf(e.Item) + 1, b); }); } break;
+                case "item-move": if (arg != "") dialogs.Show(Forms.Choose("移动模块", "目标行程日", Days.Select(d => new Choice(d.Id, d.Date + " · " + d.City)).ToList(), activeDay, target => { Mutate(p => { var e = FindEntry(p, arg); var d = p.A("days").Objects().First(x => x.S("id") == target); Planner.Reanchor(p, e.Item, e.Day, d); e.Day.A("items").Remove(e.Item); d.A("items").Add(e.Item); }, () => activeDay = target); return Task.CompletedTask; })); break;
                 case "booking-toggle": Mutate(p => { var b = FindItem(p, arg); b["booking"] = b.S("booking") == "booked" ? "pending" : "booked"; }); break;
                 case "pdf": if (Project != null) PdfDialog.Show(Project.Copy(), activeDay, dialogs); break;
                 case "ics":

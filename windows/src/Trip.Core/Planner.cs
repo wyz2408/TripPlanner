@@ -15,6 +15,34 @@ public static class Planner
         if (Contract.HasBooking(b)) { b["booking"] = "unknown"; b["bookingInfo"] = BookingInfo.Empty(); }
         b["cost"] = null; return b;
     }
+    public static JsonObject ReturnTransport(JsonObject outbound, string dayId)
+    {
+        if (outbound.S("type") != "transport") throw new ArgumentException("请选择交通模块。", nameof(outbound));
+        var result = outbound.Copy();
+        result["id"] = J.Id();
+        result["booking"] = "unknown";
+        result["bookingInfo"] = BookingInfo.Empty();
+        result["overnight"] = false;
+        var legs = result.A("legs");
+        var reversed = new JsonArray();
+        while (legs.Count > 0)
+        {
+            var index = legs.Count - 1;
+            var back = legs[index]!.AsObject();
+            legs.RemoveAt(index);
+            var from = back.S("from");
+            back["from"] = back.S("to");
+            back["to"] = from;
+            var departureZone = back.O("departure").S("zone");
+            back["departure"] = J.Obj(new { dayId, time = "", zone = back.O("arrival").S("zone") });
+            back["arrival"] = J.Obj(new { dayId, time = "", zone = departureZone });
+            if (back.O("timing").S("mode") != "duration") back["timing"] = J.Obj(new { mode = "none" });
+            reversed.Add(back);
+        }
+        result["legs"] = reversed;
+        return result;
+    }
+
     public static string Title(JsonObject b) => b.S("type") == "stay" ? b.S("place") : b.S("type") == "transport" ? string.Join(" → ", b.A("legs").Objects().SelectMany(l => new[] { l.S("from"), l.S("to") }).Aggregate(new List<string>(), (a, s) => { if (a.LastOrDefault() != s) a.Add(s); return a; })) : b.S("name");
     public static int DayNumber(JsonObject p, JsonObject d) => p.Settings().I("dayStart") + J.Date(d.S("date")).DayNumber - J.Date(p.A("days")[0]!.S("date")).DayNumber;
     public static string Duration(int minutes) => minutes >= 60 ? $"{minutes / 60} 小时" + (minutes % 60 > 0 ? $" {minutes % 60} 分钟" : "") : $"{minutes} 分钟";
@@ -161,15 +189,16 @@ public sealed class EditSession
         current ??= Unpack(suspended!);
         suspended = null;
     }
-    public void Apply(Action<JsonObject> change)
+    public bool Apply(Action<JsonObject> change)
     {
         Activate();
         var next = Project.Copy();
         change(next); Planner.SortDays(next); Contract.Validate(next);
-        if (JsonNode.DeepEquals(next, Project)) return;
+        if (JsonNode.DeepEquals(next, Project)) return false;
         undo.Add(Pack(Project));
         if (undo.Count > 40) undo.RemoveAt(0);
         redo.Clear(); current = next; Name = next.S("name");
+        return true;
     }
     public void History(bool back)
     {

@@ -12,7 +12,7 @@
       <RowDefinition Height="48" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
-    <Grid x:Name="TitleDrag" Padding="16,0,140,0">
+    <Grid x:Name="TitleDrag" Background="{ThemeResource UtilitySurfaceBrush}" Padding="16,0,140,0">
       <StackPanel x:Name="TitleBrand" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" HorizontalAlignment="Left">
         <Image x:Name="TitleIcon" Width="16" Height="16" VerticalAlignment="Center" />
         <TextBlock Text="旅行规划" FontSize="12" VerticalAlignment="Center" />

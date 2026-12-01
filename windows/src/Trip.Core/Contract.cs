@@ -30,7 +30,7 @@ public static class Contract
     {
         Require(Encoding.UTF8.GetByteCount(raw) <= MaxBytes, "项目文件超过 10 MiB。");
         JsonObject envelope;
-        try { raw = raw.TrimStart('\uFEFF'); using var doc = JsonDocument.Parse(raw); NoDuplicateProperties(doc.RootElement); Require(doc.RootElement.ValueKind == JsonValueKind.Object, "不支持此项目文件格式或版本。"); envelope = JsonNode.Parse(raw)!.AsObject(); }
+        try { raw = raw.TrimStart('\uFEFF'); using var doc = JsonDocument.Parse(raw); NoDuplicateProperties(doc.RootElement); Require(doc.RootElement.ValueKind == JsonValueKind.Object, "不支持此项目文件格式或版本。"); envelope = JsonObject.Create(doc.RootElement.Clone())!; }
         catch (JsonException) { throw new InvalidDataException("文件内容损坏，无法读取。"); }
         catch (InvalidOperationException) { throw new InvalidDataException("不支持此项目文件格式或版本。"); }
         if (envelope["format"] is JsonValue f && f.TryGetValue<string>(out var format) && format == "trip-planner")
@@ -39,7 +39,8 @@ public static class Contract
             if (envelope["version"] is JsonValue newer && newer.TryGetValue<decimal>(out var newerVersion) && newerVersion > Version) throw new InvalidDataException(NewerVersion);
         }
         Require(envelope["format"]?.ToJsonString() == "\"trip-planner\"" && envelope["version"] is JsonValue versionValue && versionValue.TryGetValue<decimal>(out var numericVersion) && numericVersion is 4 or 5 or 6 or Version, "不支持此项目文件格式或版本。");
-        Keys(envelope, "format", "version", "project"); Require(envelope["project"] is JsonObject); var p = envelope.O("project").Copy();
+        Keys(envelope, "format", "version", "project"); Require(envelope["project"] is JsonObject); var p = envelope.O("project");
+        envelope.Remove("project");
         if (envelope["version"]!.GetValue<decimal>() == 4) Upgrade(p);
         if (envelope["version"]!.GetValue<decimal>() < 6 && p["days"] is JsonArray days)
             foreach (var item in days.OfType<JsonObject>().SelectMany(d => d["items"] as JsonArray ?? []).OfType<JsonObject>())
@@ -56,7 +57,19 @@ public static class Contract
         foreach (var b in days.OfType<JsonObject>().SelectMany(d => d["items"] as JsonArray ?? []).OfType<JsonObject>())
             if (b["type"] is JsonValue && b["booking"] != null && !b.ContainsKey("bookingInfo")) b["bookingInfo"] = BookingInfo.Empty();
     }
-    public static string Write(JsonObject p) { Validate(p); var raw = new JsonObject { ["format"] = "trip-planner", ["version"] = Version, ["project"] = p.DeepClone() }.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }); Require(Encoding.UTF8.GetByteCount(raw) <= MaxBytes, "项目文件超过 10 MiB。"); return raw; }
+    static readonly JsonSerializerOptions FileOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    public static string Write(JsonObject p)
+    {
+        Validate(p);
+        var raw = JsonSerializer.Serialize(new { format = "trip-planner", version = Version, project = p }, FileOptions);
+        Require(Encoding.UTF8.GetByteCount(raw) <= MaxBytes, "项目文件超过 10 MiB。");
+        return raw;
+    }
     public static bool HasBooking(JsonObject b) => b.S("type") != "checklist" && (b.S("type") != "stay" || b.S("action") == "入住");
     public static bool HasCost(JsonObject b) => b.S("type") != "stay" || b.S("action") == "入住";
     public static Dictionary<string, string> CurrencyMap(JsonObject p) => Currencies.Concat(p.Money().O("customCurrencies").Select(x => new KeyValuePair<string, string>(x.Key, x.Value!.GetValue<string>()))).ToDictionary(x => x.Key, x => x.Value);

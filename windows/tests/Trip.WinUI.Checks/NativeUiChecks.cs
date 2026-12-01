@@ -19,6 +19,81 @@ namespace Trip.WinUI.Checks;
 // This mode is compiled only in Debug; it never loads the normal user's workspace.
 public static class NativeUiChecks
 {
+    public static async Task RunStartup(string output)
+    {
+        var root = App.Main.RootElement;
+        var vm = App.Main.ViewModel;
+        try
+        {
+            if (vm.Projects.Count != 2 || vm.Projects.Any(p => p.Missing) || vm.Items.Count == 0)
+                throw new Exception("启动未恢复两个示例项目和当前时间线");
+            await Task.Delay(200);
+            var title = (Grid)root.FindName("TitleDrag");
+            if (Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicController.IsSupported() && title.Background != null)
+                throw new Exception("启动后标题栏仍被实色底遮挡");
+            await Capture(root, output, "startup");
+            await File.WriteAllTextAsync(Path.Combine(output, "startup.txt"), $"PASS 两个示例均已载入，当前时间线 {vm.Items.Count} 项");
+        }
+        catch (Exception error) { await File.WriteAllTextAsync(Path.Combine(output, "startup.txt"), "FAIL " + error); }
+    }
+
+    public static async Task RunPdfTiming(string output)
+    {
+        var main = App.Main;
+        var root = main.RootElement;
+        var results = new List<string>();
+        var menu = (MenuFlyout)((Button)root.FindName("TutorialExport")).Flyout;
+        var export = menu.Items.OfType<MenuFlyoutItem>().Single(i => Equals(i.Tag, "pdf"));
+        void Sample(string stage)
+        {
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            results.Add($"{stage}: private={process.PrivateMemorySize64 / 1048576} MiB working={process.WorkingSet64 / 1048576} MiB managed={GC.GetTotalMemory(false) / 1048576} MiB");
+        }
+        async Task Measure(string stage)
+        {
+            menu.ShowAt((Button)root.FindName("TutorialExport"));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(export).GetPattern(PatternInterface.Invoke)).Invoke();
+            PdfPage? page = null;
+            long prepared = -1;
+            while (clock.ElapsedMilliseconds < 12000)
+            {
+                page ??= ((ContentControl)root.FindName("UtilityHost")).Content as PdfPage;
+                if (prepared < 0 && page?.IsReady == true) prepared = clock.ElapsedMilliseconds;
+                if (page != null && All<Image>(page).Any(i => i.Source != null)) break;
+                await Task.Delay(8);
+            }
+            if (page == null || !All<Image>(page).Any(i => i.Source != null))
+                throw new Exception(stage + " 未显示首页");
+            long firstImage = clock.ElapsedMilliseconds;
+            while (!page.IsReady && clock.ElapsedMilliseconds < 12000) await Task.Delay(8);
+            if (!page.IsReady) throw new Exception(stage + " 未完成导出准备");
+            if (prepared < 0) prepared = clock.ElapsedMilliseconds;
+            results.Add($"{stage}: document={prepared} ms, first-image={firstImage} ms");
+            int pid = page.WorkerId!.Value;
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            Sample(stage + " open");
+            results.Add($"{stage} renderer: private={process.PrivateMemorySize64 / 1048576} MiB");
+            main.CloseUtility();
+            await Task.Delay(450);
+            if (!process.HasExited) throw new Exception(stage + " 关闭后预览进程仍在运行");
+            Sample(stage + " closed");
+        }
+        try
+        {
+            for (int i = 0; i < 300 && !main.PdfWarmupReady; i++) await Task.Delay(20);
+            if (!main.PdfWarmupReady) throw new Exception("预生成失败");
+            Sample("baseline");
+            await Measure("warm");
+            for (int i = 1; i <= 6; i++) await Measure("reopen " + i);
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            Sample("after diagnostic GC");
+            results.Add("PASS");
+        }
+        catch (Exception e) { results.Add("FAIL " + e); }
+        await File.WriteAllLinesAsync(Path.Combine(output, "pdf-timing.txt"), results);
+    }
+
     public static async Task RunPreviewLifetime(string output)
     {
         var vm = App.Main.ViewModel;
@@ -74,7 +149,10 @@ public static class NativeUiChecks
         {
             for (int i = 0; i < 300 && !App.Main.PdfWarmupReady; i++) await Task.Delay(20);
             if (!App.Main.PdfWarmupReady) throw new Exception("默认首页未预生成");
-            var export = All<Button>(App.Main.RootElement).Single(b => Equals(b.Tag, "pdf"));
+            var exportButton = (Button)App.Main.RootElement.FindName("TutorialExport");
+            var exportMenu = (MenuFlyout)exportButton.Flyout;
+            exportMenu.ShowAt(exportButton);
+            var export = exportMenu.Items.OfType<MenuFlyoutItem>().Single(i => Equals(i.Tag, "pdf"));
             var clock = System.Diagnostics.Stopwatch.StartNew();
             ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(export).GetPattern(PatternInterface.Invoke)).Invoke();
             PdfPage? warmed = null;

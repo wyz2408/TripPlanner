@@ -28,7 +28,26 @@ dotnet build src/Trip.WinUI/Trip.WinUI.csproj -c Debug
 dotnet publish src/Trip.WinUI/Trip.WinUI.csproj -c Release -r win-x64 --self-contained true -o artifacts/release/旅行规划 -p:DebugType=None -p:DebugSymbols=false
 ```
 
-## 验证
+## 安装包
+
+安装包输出为 `artifacts/installer/TripPlanner-1.0.0-win-x64-Setup.exe`，适用于 Windows 10 1809 及以上的 x64 系统。默认安装到 `%LOCALAPPDATA%\Programs\TripPlanner`，当前用户安装无需管理员权限，包含 .NET、Windows App SDK 和 Visual C++ 运行依赖。
+
+安装程序固定使用简体中文，不显示语言选择界面。安装时注册 `.trip` 文件类型及“打开方式”，创建开始菜单快捷方式，可选桌面快捷方式。不注册开机自启、服务或计划任务。如果 Windows 已给 `.trip` 指定其他默认应用，可在文件右键“打开方式”中选择“旅行规划”并设为默认。
+
+安装包不包含本机行程和设置；覆盖安装与卸载均保留软件目录中的 `data/` 和 `projects/`。从旧的便携版转移时，请先退出程序，再将这两个目录复制到新安装目录；外部项目文件继续保留在原位置。
+
+重新打包需要 Inno Setup 6 与 Visual Studio 的 x64 Visual C++ 可再发行 CRT 目录：
+
+```powershell
+./tools/build-installer.ps1
+# 也可显式指定 -InnoCompiler 和 -VcRuntimeDirectory
+```
+
+脚本每次创建新的隔离发布目录，检查没有个人数据后再打包。安装脚本在 `installer/TripPlanner.iss`；简体中文翻译文件来自 [Kira 的 Inno Setup 翻译](https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation)。
+
+## 测试
+
+本机界面和性能验收优先使用仓库根目录 `测试用.trip文件/` 中的 `JP行程单.trip` 与 `天津.trip`。复制到隔离工作区后再运行，保留原文件。这两份行程只用于本机验证，不提交 Git。
 
 ```powershell
 dotnet run --project tests/Trip.Tests -c Release -- ..

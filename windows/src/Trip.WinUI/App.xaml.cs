@@ -28,8 +28,15 @@ public partial class App : Application
             var output = Path.GetFullPath(arguments[check + 1]); CheckOutput = output;
             var store = new WorkspaceStore(Path.Combine(output, "workspace"), Path.Combine(output, "projects"));
             Main = new MainWindow(new MainViewModel(store, new Dialogs()));
+            var starting = Main.LoadWorkspace(arguments.Contains("--startup-check") ? null : Path.Combine(output, "sample.trip"));
             Main.Activate();
-            await Main.ViewModel.Initialize(Path.Combine(output, "sample.trip"));
+            await starting;
+            if (arguments.Contains("--startup-check"))
+            {
+                await Trip.WinUI.Checks.NativeUiChecks.RunStartup(output);
+                Main.Close();
+                return;
+            }
             if (arguments.Contains("--hover-probe")) Trip.WinUI.Checks.NativeUiChecks.StartHoverProbe(output);
             else if (arguments.Contains("--pdf-hover-only")) await Trip.WinUI.Checks.NativeUiChecks.RunPdfHover(output);
             else if (arguments.Contains("--drop-scroll")) await Main.VerifyDropViewport(output);
@@ -37,6 +44,7 @@ public partial class App : Application
             else if (arguments.Contains("--hover-only")) await Trip.WinUI.Checks.NativeUiChecks.RunHoverRegression(output);
             else if (arguments.Contains("--interaction-only")) await Trip.WinUI.Checks.NativeUiChecks.RunInteractions(output);
             else if (arguments.Contains("--tutorial-only")) await Trip.WinUI.Checks.NativeUiChecks.RunTutorial(output);
+            else if (arguments.Contains("--pdf-timing")) await Trip.WinUI.Checks.NativeUiChecks.RunPdfTiming(output);
             else if (arguments.Contains("--preview-memory")) await Trip.WinUI.Checks.NativeUiChecks.RunPreviewLifetime(output);
             else if (arguments.Contains("--budget-revision")) await Trip.WinUI.Checks.NativeUiChecks.RunBudgetRevision(output);
             else if (arguments.Contains("--forms-only")) await Trip.WinUI.Checks.NativeUiChecks.RunForms(output);
@@ -82,10 +90,10 @@ public partial class App : Application
         var workspace = services.GetRequiredService<WorkspaceStore>();
         Main = new MainWindow(services.GetRequiredService<MainViewModel>());
         Main.Closed += (_, _) => { quit.Cancel(); services?.Dispose(); instance?.Dispose(); };
+        var ready = InitializeWindow(Main, workspace, path);
         Main.Activate();
         // Listen before loading the workspace: a second launch during startup would
         // otherwise time out. Forwarded files wait until initialization finishes.
-        var ready = InitializeWindow(Main, workspace, path);
         _ = Listen(name, ready);
         await ready;
     }
@@ -97,7 +105,7 @@ public partial class App : Application
             try { await workspace.BeginTutorial(); }
             catch (Exception error) { window.Report("无法保存教程状态：" + error.Message); }
         }
-        await window.ViewModel.Initialize(path);
+        await window.LoadWorkspace(path);
         if (firstLaunch)
             window.ShowTutorial(async () =>
             {

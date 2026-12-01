@@ -28,8 +28,15 @@ public sealed class PdfPage : Grid, IDisposable
     readonly TextBlock pageCount = new() { VerticalAlignment = VerticalAlignment.Center };
     readonly Button save = new() { Content = "保存 PDF", IsEnabled = false };
     static DataTemplate? sheetTemplate;
+    static ItemsPanelTemplate? sheetsPanel;
+    readonly HashSet<Image> loadedImages = [];
     readonly Microsoft.UI.Dispatching.DispatcherQueueTimer resizeSettle;
     PreviewWorker? worker;
+    Task<(int Pages, double Aspect)>? preparing;
+    ExportOptions? activeOptions;
+    static readonly ExportOptions DefaultOptions = new();
+    internal sealed record PreviewSeed(int Pages, double Aspect, byte[] FirstImage, byte[]? Document);
+    internal PreviewSeed? ReusablePreview { get; private set; }
     int pages;
     // The page owns an immutable project snapshot. Cache only finished PDF bytes, never renderers
     // or page bitmaps. Bound the total across every combination of display options.
@@ -72,7 +79,7 @@ public sealed class PdfPage : Grid, IDisposable
         internal WarmPreview(JsonObject snapshot)
         {
             Worker = StartWorker();
-            Prepared = Worker.Prepare(snapshot, new ExportOptions());
+            Prepared = Worker.Prepare(snapshot, DefaultOptions);
             FirstImage = RenderFirst();
         }
 
@@ -85,6 +92,26 @@ public sealed class PdfPage : Grid, IDisposable
             }
             catch (Exception) { return null; } // The normal UI path handles generation failures.
         }
+        internal async Task<PreviewSeed?> ReadSeed()
+        {
+            var image = await FirstImage;
+            if (image == null || image.Length > CacheLimit) return null;
+            var (pages, aspect) = await Prepared;
+            byte[]? document = null;
+            try
+            {
+                using var file = new FileStream(Worker.FilePath, FileMode.Open, FileAccess.Read,
+                    FileShare.Read | FileShare.Delete, 4096, useAsync: true);
+                if (file.Length <= CacheLimit - image.Length)
+                {
+                    document = new byte[(int)file.Length];
+                    await file.ReadExactlyAsync(document);
+                }
+            }
+            catch (IOException) { document = null; }
+            return new(pages, aspect, image, document);
+        }
+
         public void Dispose() => Worker.Dispose();
     }
 
@@ -96,12 +123,13 @@ public sealed class PdfPage : Grid, IDisposable
     }
 
     WarmPreview? warmPreview;
-    public PdfPage(JsonObject project, string day, Action back) : this(project, day, back, null) { }
+    public PdfPage(JsonObject project, string day, Action back) : this(project, day, back, null, null) { }
 
-    internal PdfPage(JsonObject project, string day, Action back, WarmPreview? warmPreview)
+    internal PdfPage(JsonObject project, string day, Action back, WarmPreview? warmPreview, PreviewSeed? seed)
     {
         this.project = project;
         this.warmPreview = warmPreview;
+        ReusablePreview = seed;
         this.back = back;
         Padding = new Thickness(28, 20, 28, 20); RowSpacing = 20; ColumnSpacing = 24;
         RowDefinitions.Add(new() { Height = GridLength.Auto }); RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
@@ -114,6 +142,8 @@ public sealed class PdfPage : Grid, IDisposable
         save.Style = (Style)Application.Current.Resources["AccentButtonStyle"]; save.HorizontalAlignment = HorizontalAlignment.Stretch; save.Click += OnSave; options.Children.Add(save); options.Children.Add(status);
         var optionsScroll = new ScrollViewer { Content = options, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; SetRow(optionsScroll, 1); Children.Add(optionsScroll);
         preview.ItemTemplate = sheetTemplate ??= (DataTemplate)XamlReader.Load("<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Border Background='White' Margin='12,12,12,20' BorderBrush='{ThemeResource PaperStrokeBrush}' BorderThickness='1' CornerRadius='2'><Image Width='{Binding Width}' Height='{Binding Height}' Stretch='Uniform'/></Border></DataTemplate>");
+        preview.ItemsPanel = sheetsPanel ??= (ItemsPanelTemplate)XamlReader.Load(
+            "<ItemsPanelTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><ItemsStackPanel CacheLength='0'/></ItemsPanelTemplate>");
         preview.ContainerContentChanging += OnSheet;
         // Re-laying out the sheets re-renders every visible page, so wait until a window resize settles.
         resizeSettle = DispatcherQueue.CreateTimer(); resizeSettle.Interval = TimeSpan.FromMilliseconds(150); resizeSettle.IsRepeating = false;
@@ -167,14 +197,25 @@ public sealed class PdfPage : Grid, IDisposable
         try
         {
             int width = (int)Math.Clamp(sheet.Width * (XamlRoot?.RasterizationScale ?? 1.5), 600, 2400);
-            byte[]? encoded = null;
-            if (sheet.Index == 0 && warmPreview is { } warm && ReferenceEquals(warm.Worker, active))
+            bool defaultFirst = sheet.Index == 0 && activeOptions == DefaultOptions;
+            byte[]? encoded = defaultFirst ? ReusablePreview?.FirstImage : null;
+            if (encoded == null && sheet.Index == 0 && warmPreview is { } warm && ReferenceEquals(warm.Worker, active))
             {
                 encoded = await warm.FirstImage;
                 if (ReferenceEquals(warmPreview, warm)) warmPreview = null;
             }
-            if (encoded == null && Current()) encoded = await active.Render(sheet.Index, width, Current);
+            if (encoded == null && Current())
+            {
+                if (preparing != null) await preparing;
+                if (Current()) encoded = await active.Render(sheet.Index, width, Current);
+            }
             if (encoded == null || !Current()) return;
+            if (defaultFirst && ReusablePreview == null && encoded.Length <= CacheLimit)
+            {
+                documents.TryGetValue(DefaultOptions, out var document);
+                ReusablePreview = new(pages, pageAspect, encoded,
+                    document != null && document.Length + encoded.Length <= CacheLimit ? document : null);
+            }
             using var buffer = new MemoryStream(encoded, writable: false);
             using var stream = buffer.AsRandomAccessStream();
             var decoder = await BitmapDecoder.CreateAsync(stream);
@@ -184,14 +225,20 @@ public sealed class PdfPage : Grid, IDisposable
             try
             {
                 await source.SetBitmapAsync(bitmap);
-                if (Current()) { image.Source = source; source = null; }
+                if (Current())
+                {
+                    image.Source = source;
+                    loadedImages.Add(image);
+                    source = null;
+                }
             }
             finally { source?.Dispose(); }
         }
         catch (Exception e) { if (Current()) status.Text = "预览失败：" + e.Message; }
     }
-    static void ReleaseImage(Image image)
+    void ReleaseImage(Image image)
     {
+        loadedImages.Remove(image);
         var surface = image.Source as SoftwareBitmapSource;
         image.Source = null;
         image.Tag = null;
@@ -200,11 +247,10 @@ public sealed class PdfPage : Grid, IDisposable
     void ReleasePreview()
     {
         pages = 0;
+        preparing = null;
         worker?.Dispose();
         worker = null;
-        if (preview.ItemsPanelRoot is Panel panel)
-            foreach (var item in panel.Children.OfType<ListViewItem>())
-                if (item.ContentTemplateRoot is Border { Child: Image image }) ReleaseImage(image);
+        foreach (var image in loadedImages.ToArray()) ReleaseImage(image);
         preview.ItemsSource = null;
         pageCount.Text = "";
     }
@@ -227,15 +273,26 @@ public sealed class PdfPage : Grid, IDisposable
         try
         {
             var active = worker = warm?.Worker ?? StartWorker();
+            activeOptions = options;
+            var seed = options == DefaultOptions ? ReusablePreview : null;
             documents.TryGetValue(options, out var cached);
+            cached ??= seed?.Document;
+            preparing = warm?.Prepared ?? active.Prepare(project!, options, cached);
+            if (seed != null)
+            {
+                pages = seed.Pages;
+                pageAspect = seed.Aspect;
+                SetSheets();
+            }
             (int Pages, double Aspect) prepared;
-            try { prepared = warm == null ? await active.Prepare(project!, options, cached) : await warm.Prepared; }
+            try { prepared = await preparing; }
             catch when (warm != null && !disposed && ticket == revision)
             {
                 warm.Dispose();
                 warmPreview = null;
                 active = worker = StartWorker();
-                prepared = await active.Prepare(project!, options, cached);
+                preparing = active.Prepare(project!, options, cached);
+                prepared = await preparing;
             }
             if (disposed || ticket != revision) return;
             pages = prepared.Pages;
@@ -263,6 +320,9 @@ public sealed class PdfPage : Grid, IDisposable
             documents.Add(options, bytes);
             insertionOrder.Enqueue(options);
             cachedBytes += bytes.Length;
+            if (options == DefaultOptions && ReusablePreview is { Document: null } first &&
+                first.FirstImage.Length + bytes.Length <= CacheLimit)
+                ReusablePreview = first with { Document = bytes };
         }
         catch (IOException) { /* A replaced preview can already have removed its temporary file. */ }
     }
@@ -316,6 +376,7 @@ public sealed class PdfPage : Grid, IDisposable
         ReleasePreview();
         preview.ContainerContentChanging -= OnSheet;
         documents.Clear(); insertionOrder.Clear(); cachedBytes = 0;
+        ReusablePreview = null;
         project = null;
     }
 }

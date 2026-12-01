@@ -39,6 +39,30 @@ internal static class Program
     {
         var sample = Contract.Read(File.ReadAllText(Path.Combine(root, "reference", "handoff", "杭州三日示例.trip"))); var p = Fixture();
         Test("示例三日11项、预算712及无损往返", () => { Check(sample.A("days").Count == 3 && sample.Entries().Count() == 11); Check(Planner.Sum(sample).Total == 712); Check(JsonNode.DeepEquals(sample, Contract.Read(Contract.Write(sample)))); });
+        Test("返程反转路线、分程时长和时区，撤销恢复去程", () =>
+        {
+            var session = new EditSession(p);
+            var dayId = p.A("days")[0]!.S("id");
+            var outbound = p.Entries().First(e => e.Item.S("type") == "transport").Item.Copy();
+            var first = outbound.A("legs")[0]!.AsObject();
+            first["timing"] = J.Obj(new { mode = "period", label = "上午" });
+            var last = Planner.Leg(p, dayId, first);
+            last["to"] = "机场";
+            last["timing"] = J.Obj(new { mode = "duration", minutes = 25 });
+            last.O("arrival")["zone"] = "Asia/Tokyo";
+            outbound.A("legs").Add(last);
+            var before = outbound.ToJsonString();
+            var back = Planner.ReturnTransport(outbound, dayId);
+            Check(outbound.ToJsonString() == before && back.S("id") != outbound.S("id"));
+            Check(Planner.Title(back) == "机场 → 酒店 → 车站");
+            Check(back.A("legs")[0]!.O("timing").I("minutes") == 25);
+            Check(back.A("legs")[0]!.O("departure").S("zone") == "Asia/Tokyo");
+            Check(back.A("legs")[1]!.O("timing").S("mode") == "none");
+            Check(session.Apply(q => q.A("days")[0]!.A("items").Add(back)));
+            session.History(true);
+            Check(JsonNode.DeepEquals(session.Project, p));
+            Check(!session.Apply(_ => { }) && session.CanRedo);
+        });
         Test("六种模块与UTF8 BOM", () => { Contract.Validate(p); Check(Contract.Read("\uFEFF" + Contract.Write(p)).Entries().Count() == 6); });
         Test("旧版本固定消息", () => { Reject(() => Contract.Read("{\"format\":\"trip-planner\",\"version\":3,\"project\":{}}"), Contract.OldVersion); Reject(() => Contract.Read("{\"format\":\"trip-planner\"}"), Contract.OldVersion); });
         Test("新版本、损坏JSON、重复字段拒绝", () => { Reject(() => Contract.Read("{\"format\":\"trip-planner\",\"version\":7}"), Contract.NewerVersion); Reject(() => Contract.Read("{oops"), "文件内容损坏"); Reject(() => Contract.Read("{\"format\":\"x\",\"format\":\"y\"}"), "重复字段"); });

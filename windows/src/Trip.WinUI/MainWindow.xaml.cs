@@ -20,15 +20,18 @@ public sealed partial class MainWindow : Window
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForWindow(nint hwnd);
     public MainViewModel ViewModel { get; }
     public Grid RootElement => Root;
-    bool closing, motionQueued, resetTimelineScroll, removalMotionQueued;
+    bool titleBackdropVisible;
+    bool loadingWorkspace, closing, motionQueued, resetTimelineScroll, removalMotionQueued;
     string lastAnimatedView = "", lastAnimatedDay = "";
 
     readonly Microsoft.UI.Dispatching.DispatcherQueueTimer pdfIdle;
     WeakReference<System.Text.Json.Nodes.JsonObject>? pdfSnapshot;
     PdfPage.WarmPreview? warmPdf;
+    PdfPage.PreviewSeed? pdfSeed;
+    WeakReference<System.Text.Json.Nodes.JsonObject>? openPdfSource;
 
 #if DEBUG
-    internal bool PdfWarmupReady => warmPdf?.FirstImage.IsCompletedSuccessfully == true && warmPdf.FirstImage.Result != null;
+    internal bool PdfWarmupReady => pdfSeed != null;
 #endif
 
     void QueuePdfWarmup()
@@ -38,17 +41,33 @@ public sealed partial class MainWindow : Window
         pdfIdle.Stop();
         warmPdf?.Dispose();
         warmPdf = null;
+        pdfSeed = null;
         pdfSnapshot = project == null ? null : new(project);
         if (project != null && UtilityHost.Content is not PdfPage) pdfIdle.Start();
     }
 
-    void PreparePdfWhenIdle()
+    async void PreparePdfWhenIdle()
     {
-        if (closing || UtilityHost.Content is PdfPage || ViewModel.Project is not { } project) return;
-        try { warmPdf = new PdfPage.WarmPreview(project.Copy()); }
+        if (closing || warmPdf != null || pdfSeed != null || UtilityHost.Content is PdfPage || ViewModel.Project is not { } project) return;
+        PdfPage.WarmPreview? preparing = null;
+        try
+        {
+            preparing = warmPdf = new PdfPage.WarmPreview(project.Copy());
+            var seed = await preparing.ReadSeed();
+            if (ReferenceEquals(warmPdf, preparing)) pdfSeed = seed;
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
         {
-            // Opening the export page can retry and show the error if generation still fails.
+            // A later click can retry and show any generation error.
+        }
+        finally
+        {
+            // A click during pre-generation transfers the process to the PDF page.
+            if (preparing != null && ReferenceEquals(warmPdf, preparing))
+            {
+                warmPdf = null;
+                preparing.Dispose();
+            }
         }
     }
 
@@ -61,9 +80,9 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => themeClock.Stop();
         pdfIdle = DispatcherQueue.CreateTimer();
         pdfIdle.IsRepeating = false;
-        pdfIdle.Interval = TimeSpan.FromMilliseconds(650);
+        pdfIdle.Interval = TimeSpan.FromMilliseconds(250);
         pdfIdle.Tick += (_, _) => PreparePdfWhenIdle();
-         Root.DataContext = vm; PaneContent.DataContext = vm; Title = "旅行规划"; AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico")); TitleIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"))); SystemBackdrop = new DesktopAcrylicBackdrop(); ExtendsContentIntoTitleBar = true; SetTitleBar(TitleDrag); var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+         Root.DataContext = vm; PaneContent.DataContext = vm; Title = "旅行规划"; AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico")); TitleIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico"))); SystemBackdrop = new DesktopAcrylicBackdrop(); ExtendsContentIntoTitleBar = true; SetTitleBar(TitleDrag); ConfigureTitleBar(); var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         int width = (int)(area.Width * .88), height = (int)(area.Height * .88);
         AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height)); AppWindow.Closing += OnClosing;
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -72,6 +91,7 @@ public sealed partial class MainWindow : Window
             double scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
             presenter.PreferredMinimumWidth = Math.Min((int)(880 * scale), area.Width); presenter.PreferredMinimumHeight = Math.Min((int)(580 * scale), area.Height);
         } Root.ActualThemeChanged += (_, _) => UpdateTitleBar(); vm.PropertyChanged += OnChanged; Root.KeyDown += OnKey;
+        Root.Loaded += (_, _) => RevealTitleBackdrop();
         InitializeDragging(); InitializeSearch(); Root.AllowDrop = true; Root.Drop += OnFiles; Root.DragOver += (_, e) => { if (e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = DataPackageOperation.Copy; }; UpdateUi();
         Closed += (_, _) => { pdfIdle.Stop(); warmPdf?.Dispose(); (UtilityHost.Content as PdfPage)?.Dispose(); StopTutorialTracking(); tutorialGuide?.Dispose(); };
         vm.Items.CollectionChanged += (_, e) =>
@@ -127,7 +147,7 @@ public sealed partial class MainWindow : Window
             if (ViewModel.Theme == "Scheduled") themeClock.Start();
             else themeClock.Stop();
         }
-        if (e.PropertyName == nameof(ViewModel.Title)) QueuePdfWarmup();
+        if (e.PropertyName is nameof(ViewModel.Title) or nameof(ViewModel.Project)) QueuePdfWarmup();
         if (e.PropertyName == nameof(ViewModel.Notice)) UpdateToast();
         if (e.PropertyName == nameof(ViewModel.DayNotes)) UpdateDayNotes();
         if (e.PropertyName is nameof(ViewModel.View) or nameof(ViewModel.HasProject) or nameof(ViewModel.Title) or nameof(ViewModel.SidebarVisible)) UpdateUi();
@@ -136,6 +156,12 @@ public sealed partial class MainWindow : Window
     void QueueContentTransition()
     {
         string day = ViewModel.Day?.S("id") ?? "";
+        if (loadingWorkspace)
+        {
+            lastAnimatedView = ViewModel.View;
+            lastAnimatedDay = day;
+            return;
+        }
         if (lastAnimatedView == ViewModel.View && lastAnimatedDay == day) return;
         resetTimelineScroll |= lastAnimatedDay != day;
         lastAnimatedView = ViewModel.View;
@@ -210,7 +236,7 @@ public sealed partial class MainWindow : Window
         };
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += paneTick;
     }
-    void UpdateUi() { UpdatePane(); UpdateSidebarGlyph(); Title = ViewModel.Title + " · 旅行规划"; EmptyState.Visibility = ViewModel.HasProject ? Visibility.Collapsed : Visibility.Visible; ItineraryPage.Visibility = ViewModel.HasProject && ViewModel.View == "itinerary" ? Visibility.Visible : Visibility.Collapsed; BudgetPage.Visibility = ViewModel.HasProject && ViewModel.View == "budget" ? Visibility.Visible : Visibility.Collapsed; BookingsPage.Visibility = ViewModel.HasProject && ViewModel.View == "bookings" ? Visibility.Visible : Visibility.Collapsed; ItineraryTab.IsChecked = ViewModel.View == "itinerary"; BudgetTab.IsChecked = ViewModel.View == "budget"; BookingsTab.IsChecked = ViewModel.View == "bookings"; }
+    void UpdateUi() { UpdatePane(); UpdateSidebarGlyph(); Title = ViewModel.Title + " · 旅行规划"; EmptyState.Visibility = loadingWorkspace || ViewModel.HasProject ? Visibility.Collapsed : Visibility.Visible; ItineraryPage.Visibility = ViewModel.HasProject && ViewModel.View == "itinerary" ? Visibility.Visible : Visibility.Collapsed; BudgetPage.Visibility = ViewModel.HasProject && ViewModel.View == "budget" ? Visibility.Visible : Visibility.Collapsed; BookingsPage.Visibility = ViewModel.HasProject && ViewModel.View == "bookings" ? Visibility.Visible : Visibility.Collapsed; ItineraryTab.IsChecked = ViewModel.View == "itinerary"; BudgetTab.IsChecked = ViewModel.View == "budget"; BookingsTab.IsChecked = ViewModel.View == "bookings"; }
     void RefreshThemeSurfaces(DependencyObject parent)
     {
         if (parent is BookingBadge badge) badge.RefreshTheme(Root.ActualTheme);
@@ -218,9 +244,88 @@ public sealed partial class MainWindow : Window
     }
     // Theme the code-painted surfaces once per theme; closing a utility page used to walk the whole tree every time.
     ElementTheme? surfacesTheme;
-    void RefreshThemeSurfacesIfChanged() { if (surfacesTheme == Root.ActualTheme) return; surfacesTheme = Root.ActualTheme; RefreshThemeSurfaces(Root); }
-    public void UpdateTitleBar() { surfacesTheme = Root.ActualTheme; RefreshThemeSurfaces(Root); foreach (var row in ViewModel.Items) if (Modules.ContainerFromItem(row) is FrameworkElement container && Descendant<Grid>(container) is Grid grid) SizeModule(grid);  if (!AppWindowTitleBar.IsCustomizationSupported()) return; AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall; AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent; AppWindow.TitleBar.ButtonForegroundColor = Root.ActualTheme == ElementTheme.Dark ? Colors.White : Colors.Black; }
-    async void OnAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action }) { if (action == "pdf" && ViewModel.Project != null) { pdfIdle.Stop(); var prepared = warmPdf; warmPdf = null; OpenUtility(new PdfPage(ViewModel.Project.Copy(), ViewModel.Day?.S("id") ?? "", CloseUtility, prepared)); return; } if (action is "new" or "open") CloseUtility(); await ViewModel.Execute(action); } }
+    void RefreshThemeSurfacesIfChanged()
+    {
+        if (surfacesTheme == Root.ActualTheme) return;
+        surfacesTheme = Root.ActualTheme;
+        RefreshThemeSurfaces(Root);
+        foreach (var row in ViewModel.Items)
+            if (Modules.ContainerFromItem(row) is FrameworkElement container && Descendant<Grid>(container) is Grid grid)
+                SizeModule(grid);
+    }
+    void RevealTitleBackdrop()
+    {
+        if (titleBackdropVisible || !Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicController.IsSupported())
+            return;
+        // Give the system backdrop a frame behind the opaque startup surface first.
+        int frames = 0;
+        void Rendered(object? sender, object args)
+        {
+            if (++frames < 2) return;
+            CompositionTarget.Rendering -= Rendered;
+            Root.Unloaded -= Stop;
+            titleBackdropVisible = true;
+            TitleDrag.ClearValue(Panel.BackgroundProperty);
+            ConfigureTitleBar();
+        }
+        CompositionTarget.Rendering += Rendered;
+        Root.Unloaded += Stop;
+        void Stop(object sender, RoutedEventArgs args)
+        {
+            CompositionTarget.Rendering -= Rendered;
+            Root.Unloaded -= Stop;
+        }
+    }
+
+    void ConfigureTitleBar()
+    {
+        if (!AppWindowTitleBar.IsCustomizationSupported()) return;
+        var titleBar = AppWindow.TitleBar;
+        var background = titleBackdropVisible ? Colors.Transparent : ((SolidColorBrush)Palette.Get("UtilitySurfaceBrush", Root)).Color;
+        titleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        titleBar.BackgroundColor = titleBar.InactiveBackgroundColor = background;
+        titleBar.ButtonBackgroundColor = titleBar.ButtonInactiveBackgroundColor = background;
+        titleBar.ButtonForegroundColor = titleBar.ButtonInactiveForegroundColor =
+            Root.ActualTheme == ElementTheme.Dark ? Colors.White : Colors.Black;
+    }
+
+    public void UpdateTitleBar()
+    {
+        ConfigureTitleBar();
+        RefreshThemeSurfacesIfChanged();
+    }
+
+    internal async Task LoadWorkspace(string? path)
+    {
+        loadingWorkspace = true;
+        Shell.IsEnabled = false;
+        SearchBox.IsEnabled = false;
+        UpdateUi();
+        try { await ViewModel.Initialize(path); }
+        finally
+        {
+            loadingWorkspace = false;
+            Shell.IsEnabled = true;
+            SearchBox.IsEnabled = true;
+            UpdateUi();
+        }
+    }
+    async void OnAction(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string action }) return;
+        if (action == "pdf" && ViewModel.Project is { } project)
+        {
+            QueuePdfWarmup();
+            pdfIdle.Stop();
+            var prepared = warmPdf;
+            warmPdf = null;
+            openPdfSource = new(project);
+            OpenUtility(new PdfPage(project.Copy(), ViewModel.Day?.S("id") ?? "", CloseUtility, prepared, pdfSeed));
+            return;
+        }
+        if (action is "new" or "open") CloseUtility();
+        await ViewModel.Execute(action);
+    }
     int utilityRevision;
     public void OpenUtility(UIElement page) { pdfIdle.Stop(); warmPdf?.Dispose(); warmPdf = null; utilityRevision++; if (UtilityHost.Content is IDisposable old) old.Dispose(); UtilityHost.Content = page; UtilityHost.Visibility = Visibility.Visible; EditorHost.Visibility = Visibility.Collapsed; Motion.Enter(page); tutorialGuide?.PreviewChanged(page is PdfPage); }
     public async void CloseUtility()
@@ -232,6 +337,12 @@ public sealed partial class MainWindow : Window
         if (UtilityHost.Content is PdfPage pdf && tutorialGuide is { Step: TutorialGuide.LastStep } guide)
         {
             pdf.RemoveGuide(guide); Root.Children.Add(guide); guide.PreviewChanged(false);
+        }
+        if (UtilityHost.Content is PdfPage closedPdf)
+        {
+            if (openPdfSource?.TryGetTarget(out var source) == true && ReferenceEquals(source, ViewModel.Project))
+                pdfSeed = closedPdf.ReusablePreview;
+            openPdfSource = null;
         }
         if (UtilityHost.Content is IDisposable disposable) disposable.Dispose();
         UtilityHost.Content = null; UtilityHost.Visibility = Visibility.Collapsed; EditorHost.Visibility = Visibility.Visible; RefreshThemeSurfacesIfChanged(); Motion.Fade(EditorHost);
@@ -541,8 +652,14 @@ public sealed partial class MainWindow : Window
     async void OnBookingAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action, DataContext: BookingRow row }) await ViewModel.Execute(action + "|" + row.Id); }
     async void OnProject(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ProjectLink row }) { CloseUtility(); await ViewModel.Execute("project|" + row.Id); } }
     void Menu(FrameworkElement target, IEnumerable<(string Label, string Action)> actions, Windows.Foundation.Point? position = null) { var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true }; foreach (var (label, command) in actions) { var item = new MenuFlyoutItem { Text = label }; item.Click += async (_, _) => await ViewModel.Execute(command); flyout.Items.Add(item); } if (position is { } point) flyout.ShowAt(target, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point }); else flyout.ShowAt(target); }
-    static IEnumerable<(string Label, string Action)> ModuleActions(string id) => new[] { ("复制", "item-copy"), ("移动到其他日期", "item-move"), ("删除", "item-delete") }.Select(x => (x.Item1, x.Item2 + "|" + id));
-    void OnItemMenu(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ItemRow row } target) Menu(target, ModuleActions(row.Id)); }
+    static IEnumerable<(string Label, string Action)> ModuleActions(ItemRow row)
+    {
+        if (row.IsTransport) yield return ("添加返程交通", "item-return|" + row.Id);
+        yield return ("复制", "item-copy|" + row.Id);
+        yield return ("移动到其他日期", "item-move|" + row.Id);
+        yield return ("删除", "item-delete|" + row.Id);
+    }
+    void OnItemMenu(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ItemRow row } target) Menu(target, ModuleActions(row)); }
 
     void OnProjectMenu(object sender, RightTappedRoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ProjectLink row } target) { e.Handled = true; Menu(target, new[] { ("打开", "project"), ("复制项目", "project-copy"), ("另存为", "project-save-as"), ("删除项目", "project-delete") }.Select(x => (x.Item1, x.Item2 + "|" + row.Id))); } }
     string shownNotice = "";
@@ -555,7 +672,7 @@ public sealed partial class MainWindow : Window
         Motion.Reset(Toast); Motion.Fade(Toast); await Task.Delay(2500);
         if (ticket != noticeRevision) return; await Motion.Exit(Toast); if (ticket == noticeRevision) ViewModel.Notice = "";
     }
-    void OnModuleRightTapped(object sender, RightTappedRoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ItemRow row } target) { e.Handled = true; Menu(target, ModuleActions(row.Id), e.GetPosition(target)); } }
+    void OnModuleRightTapped(object sender, RightTappedRoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ItemRow row } target) { e.Handled = true; Menu(target, ModuleActions(row), e.GetPosition(target)); } }
     void OnBlankRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (e.Handled || !ViewModel.HasProject || IsDragging) return;
@@ -573,14 +690,14 @@ public sealed partial class MainWindow : Window
     }
     async void OnKey(object sender, KeyRoutedEventArgs e)
     {
-        if (tutorialWelcome != null) return;
+        if (loadingWorkspace || tutorialWelcome != null) return;
         if (e.Key == VirtualKey.Escape && IsDragging) { CancelModuleDrag(); e.Handled = true; return; }
         bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down); bool shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         if (ctrl && e.Key is VirtualKey.F or VirtualKey.K) { e.Handled = true; FocusSearch(); return; }
         if (ctrl && e.Key == VirtualKey.S) { e.Handled = true; await ViewModel.Execute(shift ? "save-as" : "save"); return; }
         if (e.OriginalSource is TextBox or ComboBox) return; string? command = ctrl ? e.Key switch { VirtualKey.Z => shift ? "redo" : "undo", VirtualKey.Y => "redo", VirtualKey.O => "open", VirtualKey.N => "new", _ => null } : e.Key switch { VirtualKey.Delete => "item-delete", VirtualKey.Enter => "item-edit", _ => null }; if (command != null) { e.Handled = true; await ViewModel.Execute(command); }
     }
-    async void OnFiles(object sender, DragEventArgs e) { if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return; var deferral = e.GetDeferral(); try { var items = await e.DataView.GetStorageItemsAsync(); var path = items.FirstOrDefault()?.Path; if (path != null) await ViewModel.OpenPath(path); } catch (Exception error) { Report(error.Message); } finally { deferral.Complete(); } }
+    async void OnFiles(object sender, DragEventArgs e) { if (loadingWorkspace || !e.DataView.Contains(StandardDataFormats.StorageItems)) return; var deferral = e.GetDeferral(); try { var items = await e.DataView.GetStorageItemsAsync(); var path = items.FirstOrDefault()?.Path; if (path != null) await ViewModel.OpenPath(path); } catch (Exception error) { Report(error.Message); } finally { deferral.Complete(); } }
     async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (closing) return; args.Cancel = true;
