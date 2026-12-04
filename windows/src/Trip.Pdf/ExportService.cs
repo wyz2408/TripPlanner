@@ -19,7 +19,7 @@ public static class ExportService
     const double CardRadius = 6, TimelineWidth = 52, TimelineRule = 56, CardOffset = 64;
     const double BottomReserve = 49;
     const double TableLeading = 16, ModuleTitleSize = 10, ModuleTypeSize = 9, ModuleTitleLeading = 16;
-    const double SideMargin = 40;
+    const double SideMargin = 34;
     const double CardInset = 17, BodyTop = 6, BodyBottom = 7, HeaderPadding = 12, FieldIndent = 33;
     const double DetailSize = 9.5, LabelSize = 9, DetailLineHeight = 14.5, AmountRuleGap = 7.5, AmountRowHeight = 17.33, ModuleGap = 8.5;
     // Runs are drawn at Y + Size. Chinese glyphs in the embedded fonts have

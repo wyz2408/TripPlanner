@@ -1,4 +1,4 @@
-# 旅行规划 · Windows 1.0.0
+# 旅行规划 · Windows 1.0.1
 
 当前桌面应用采用 .NET 8 / WinUI 3。本目录包含 Windows 源码、测试和工具；以下命令均在仓库的 windows/ 目录中执行。完整解决方案为 `TripPlanner.sln`，Visual Studio 启动项目选择 `Trip.WinUI`。`Trip.App` 保留早期 WPF 前端及共享视图模型，当前交付程序不依赖它的界面。
 
@@ -30,7 +30,7 @@ dotnet publish src/Trip.WinUI/Trip.WinUI.csproj -c Release -r win-x64 --self-con
 
 ## 安装包
 
-安装包输出为 `artifacts/installer/TripPlanner-1.0.0-win-x64-Setup.exe`，适用于 Windows 10 1809 及以上的 x64 系统。默认安装到 `%LOCALAPPDATA%\Programs\TripPlanner`，当前用户安装无需管理员权限，包含 .NET、Windows App SDK 和 Visual C++ 运行依赖。
+安装包输出为 `artifacts/installer/TripPlanner-1.0.1-win-x64-Setup.exe`，适用于 Windows 10 1809 及以上的 x64 系统。默认安装到 `%LOCALAPPDATA%\Programs\TripPlanner`，当前用户安装无需管理员权限，包含 .NET、Windows App SDK 和 Visual C++ 运行依赖。
 
 安装程序固定使用简体中文，不显示语言选择界面。安装时注册 `.trip` 文件类型及“打开方式”，创建开始菜单快捷方式，可选桌面快捷方式。不注册开机自启、服务或计划任务。如果 Windows 已给 `.trip` 指定其他默认应用，可在文件右键“打开方式”中选择“旅行规划”并设为默认。
 

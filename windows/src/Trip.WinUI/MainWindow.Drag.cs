@@ -62,6 +62,8 @@ public sealed partial class MainWindow
         try
         {
             await Task.Delay(400);
+            await VerifyStableDragPreview();
+            samples.Add("PASS 抓点高度不改变模块中心换位阈值");
             var scroll = Descendant<ScrollViewer>(Modules)!;
             foreach (var (index, distance) in new[] { (16, 1), (24, -1), (30, 2), (38, -2) })
             {
@@ -151,17 +153,33 @@ public sealed partial class MainWindow
             }
         dragHeight = dragBounds[original[0]].Height;
         var second = dragBounds[original[1]];
-        dragPoint = new Point(600,second.Top+second.Height/2+12);
+        dragCard = Card(Modules.ContainerFromItem(ViewModel.Items[0]) as FrameworkElement);
+        dragGhost = new Image { Width = dragCard!.ActualWidth, Height = dragCard.ActualHeight };
+        DragLayer.Children.Add(dragGhost);
+        var midpoint = second.Top + second.Height / 2;
+        void PositionCenter(double center)
+        {
+            dragPoint = new Point(600, center + dragAnchor.Y - dragGhost.Height / 2);
+            MoveGhost();
+        }
         try
         {
+            foreach (double fraction in new[] { .15, .85 })
+            {
+                dragAnchor = new Point(0, dragGhost.Height * fraction);
+                PositionCenter(midpoint - 8);
+                PreviewReorder();
+                if (dragTarget != 0) throw new InvalidOperationException("模块中心越线前提前换位");
+                PositionCenter(midpoint + 12);
+                PreviewReorder();
+                if (dragTarget != 1) throw new InvalidOperationException("模块中心越线后未换位");
+            }
             for (int repeat=0;repeat<18;repeat++)
             {
                 PreviewReorder(); await Task.Delay(20);
                 if (dragTarget!=1 || !original.SequenceEqual(ViewModel.Items.Select(x=>x.Id))) throw new InvalidOperationException("让位过程中落点振荡或提前修改顺序");
             }
-            dragCard = Card(Modules.ContainerFromItem(ViewModel.Items[0]) as FrameworkElement);
-            dragGhost = new Image { Width = dragCard!.ActualWidth, Height = dragCard.ActualHeight };
-            DragLayer.Children.Add(dragGhost); finishingDrag = true;
+            finishingDrag = true;
             await CommitModuleDrop();
             if (ViewModel.Items[1].Id != original[0]) throw new InvalidOperationException($"放置未提交排序：target={dragTarget} from={dragFrom} before=[{string.Join(",", original.Select(x => x[..4]))}] after=[{string.Join(",", ViewModel.Items.Select(x => x.Id[..4]))}] notice={ViewModel.Notice}");
             ClearDrag(); finishingDrag = false;
@@ -374,7 +392,7 @@ public sealed partial class MainWindow
         if (dragGhost == null) return;
         // The card tracks the pointer 1:1 anywhere in the window. Only when the pointer leaves the
         // window does it stop at the edge, since it cannot be drawn outside and would vanish from sight.
-        // Auto-scroll and drop targeting still use the real pointer position.
+        // Edge scrolling follows the pointer; reordering follows the displayed card center.
         double x = Math.Clamp(dragPoint.X, 0, Root.ActualWidth), y = Math.Clamp(dragPoint.Y, 0, Root.ActualHeight);
         Canvas.SetLeft(dragGhost, x - dragAnchor.X); Canvas.SetTop(dragGhost, y - dragAnchor.Y);
     }
@@ -414,7 +432,8 @@ public sealed partial class MainWindow
     }
     void PreviewReorder()
     {
-        if (dragId == null) return;
+        if (dragId == null || dragGhost == null) return;
+        double cardCenterY = Canvas.GetTop(dragGhost) + dragGhost.Height / 2;
         double scrollDelta = (dragScroll?.VerticalOffset ?? 0) - initialScrollOffset;
         int target = dragFrom;
         // Hit-test stable layout slots, never positions modified by an in-flight animation.
@@ -428,8 +447,8 @@ public sealed partial class MainWindow
                 dragBounds[row.Id] = bounds;
             }
             double midpoint = bounds.Top - scrollDelta + bounds.Height / 2;
-            if (i > dragFrom && dragPoint.Y > midpoint + 6) target = i;
-            if (i < dragFrom && dragPoint.Y < midpoint - 6) { target = i; break; }
+            if (i > dragFrom && cardCenterY > midpoint + 6) target = i;
+            if (i < dragFrom && cardCenterY < midpoint - 6) { target = i; break; }
         }
         dragTarget = target;
         for (int i = 0; i < ViewModel.Items.Count; i++)

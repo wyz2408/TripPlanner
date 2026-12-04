@@ -5,14 +5,14 @@
   #define OutputDir "..\artifacts\installer"
 #endif
 #define AppName "旅行规划"
-#define AppVersion "1.0.0"
+#define AppVersion "1.0.1"
 #define ProgId "TripPlanner.Native.Project"
 
 [Setup]
 AppId={{0D793D33-EBF4-4EC9-AD11-A585B8900FF8}
 AppName={#AppName}
 AppVersion={#AppVersion}
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=1.0.1.0
 DefaultDirName={localappdata}\Programs\TripPlanner
 DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
@@ -20,7 +20,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir={#OutputDir}
-OutputBaseFilename=TripPlanner-1.0.0-win-x64-Setup
+OutputBaseFilename=TripPlanner-1.0.1-win-x64-Setup
 SetupIconFile=..\src\Trip.WinUI\Assets\icon.ico
 UninstallDisplayIcon={app}\TripPlanner.WinUI.exe
 Compression=lzma2

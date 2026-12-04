@@ -177,7 +177,7 @@ public sealed class MainViewModel : ObservableObject
             if (legacy.TryGetValue(b.S("id"), out var old) && b["bookingInfo"] is JsonObject info && BookingInfo.Keys.All(k => info.S(k) == ""))
             {
                 info["provider"] = Fit(old.Provider, 200); info["contact"] = Fit(old.Contact, 200);
-                info["deadline"] = BookingInfo.IsDate(old.Deadline) ? old.Deadline : "";
+                info["deadline"] = Fit(old.Deadline ?? "", 1000);
             }
         try { Contract.Validate(p); await store.Save(p); await store.Local.ClearLegacyBookings(p.S("id")); return p; }
         catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { notices.Add(e.Message); return project; }

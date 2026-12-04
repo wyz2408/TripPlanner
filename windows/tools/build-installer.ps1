@@ -40,7 +40,7 @@ try {
     if ($privateFiles) { throw 'Publish directory contains unexpected user data or debug symbols.' }
     & $InnoCompiler "/DPublishDir=$publishDir" "/DOutputDir=$outputDir" (Join-Path $windowsRoot 'installer/TripPlanner.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
-    $installer = Join-Path $outputDir 'TripPlanner-1.0.0-win-x64-Setup.exe'
+    $installer = Join-Path $outputDir 'TripPlanner-1.0.1-win-x64-Setup.exe'
     Get-FileHash $installer -Algorithm SHA256 | Format-List
     Write-Output "Installer: $installer"
 } finally { Pop-Location }

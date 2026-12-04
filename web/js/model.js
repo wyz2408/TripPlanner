@@ -114,7 +114,6 @@ function write(p) {
 function validateInfo(info) {
   keys(info, infoKeys); for (const k of infoKeys) text(info[k], 1000);
   check(info.provider.length <= 200 && info.contact.length <= 200, '预订信息超出长度限制。');
-  check(info.deadline === '' || isDate(info.deadline), '预订截止日期无效。');
 }
 function validateCost(cost, cs) {
   check(isObj(cost));

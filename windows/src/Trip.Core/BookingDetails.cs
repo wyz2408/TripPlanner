@@ -9,17 +9,9 @@ public static class BookingInfo
     public static readonly string[] Keys = ["provider", "contact", "deadline"];
     public static JsonObject Empty() => J.Obj(new { provider = "", contact = "", deadline = "" });
 
-    public static bool IsDate(string value) => DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
-    public static string CheckDate(string value)
-    {
-        value = value.Trim();
-        Contract.Require(value == "" || IsDate(value), "日期格式应为 YYYY-MM-DD。");
-        return value;
-    }
     public static void Validate(JsonObject info)
     {
         Contract.Require(info.S("provider").Length <= 200 && info.S("contact").Length <= 200, "预订信息超出长度限制。");
-        Contract.Require(info.S("deadline") == "" || IsDate(info.S("deadline")), "预订截止日期无效。");
     }
 
     // One entry per filled field, for module details, calendar descriptions and search.
@@ -35,7 +27,11 @@ public static class BookingInfo
         if (b["bookingInfo"] is JsonObject info)
         {
             if (info.S("provider") != "") parts.Add(info.S("provider"));
-            if (info.S("deadline") != "") { var date = DateOnly.ParseExact(info.S("deadline"), "yyyy-MM-dd", CultureInfo.InvariantCulture); parts.Add($"截止 {date:MM-dd}" + (b.S("booking") == "pending" && date < today ? "（已过期）" : "")); }
+            var deadline = info.S("deadline");
+            if (DateOnly.TryParseExact(deadline, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                parts.Add($"截止 {date:MM-dd}" + (b.S("booking") == "pending" && date < today ? "（已过期）" : ""));
+            else if (deadline.Length > 0)
+                parts.Add(deadline);
         }
         return string.Join("  ·  ", parts);
     }

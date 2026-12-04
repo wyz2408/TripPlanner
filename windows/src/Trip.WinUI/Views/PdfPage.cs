@@ -30,7 +30,6 @@ public sealed class PdfPage : Grid, IDisposable
     static DataTemplate? sheetTemplate;
     static ItemsPanelTemplate? sheetsPanel;
     readonly HashSet<Image> loadedImages = [];
-    readonly Microsoft.UI.Dispatching.DispatcherQueueTimer resizeSettle;
     PreviewWorker? worker;
     Task<(int Pages, double Aspect)>? preparing;
     ExportOptions? activeOptions;
@@ -67,7 +66,17 @@ public sealed class PdfPage : Grid, IDisposable
     }
     public bool IsReady => save.IsEnabled;
     public int PreviewPageCount => preview.Items.Count;
-    public sealed record Sheet(uint Index, double Width, double Height);
+    public sealed class Sheet(uint index, double width, double aspect) : CommunityToolkit.Mvvm.ComponentModel.ObservableObject
+    {
+        public uint Index => index;
+        double displayWidth = width;
+        public double Width
+        {
+            get => displayWidth;
+            set { if (SetProperty(ref displayWidth, value)) OnPropertyChanged(nameof(Height)); }
+        }
+        public double Height => Width * aspect;
+    }
 
     internal const int InitialPreviewWidth = 1200;
     internal sealed class WarmPreview : IDisposable
@@ -145,9 +154,6 @@ public sealed class PdfPage : Grid, IDisposable
         preview.ItemsPanel = sheetsPanel ??= (ItemsPanelTemplate)XamlReader.Load(
             "<ItemsPanelTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><ItemsStackPanel CacheLength='0'/></ItemsPanelTemplate>");
         preview.ContainerContentChanging += OnSheet;
-        // Re-laying out the sheets re-renders every visible page, so wait until a window resize settles.
-        resizeSettle = DispatcherQueue.CreateTimer(); resizeSettle.Interval = TimeSpan.FromMilliseconds(150); resizeSettle.IsRepeating = false;
-        resizeSettle.Tick += OnResizeSettled;
         preview.SizeChanged += OnPreviewSizeChanged;
         ScrollViewer.SetHorizontalScrollBarVisibility(preview, ScrollBarVisibility.Disabled);
         paper.Child = preview;
@@ -166,22 +172,20 @@ public sealed class PdfPage : Grid, IDisposable
     async void OnModeChanged(object sender, SelectionChangedEventArgs args) => await Generate();
     void ApplyStageTheme() => paper.Background = Palette.Get("PreviewStageBrush", this);
     void OnThemeChanged(FrameworkElement sender, object args) => ApplyStageTheme();
-    void OnResizeSettled(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
-    {
-        if (!disposed && pages > 0) SetSheets();
-    }
     void OnPreviewSizeChanged(object sender, SizeChangedEventArgs args)
     {
-        if (pages == 0) return;
-        resizeSettle.Stop();
-        resizeSettle.Start();
+        if (args.NewSize.Width != args.PreviousSize.Width && preview.ItemsSource is List<Sheet> sheets)
+            foreach (var sheet in sheets) sheet.Width = PreviewWidth;
     }
+
+    double PreviewWidth => Math.Clamp(preview.ActualWidth - 64, 240, 1000);
+
     void SetSheets()
     {
         if (pages == 0) return;
-        double width = Math.Clamp(preview.ActualWidth - 64, 240, 1000);
-        var sheets = Enumerable.Range(0, pages).Select(i => new Sheet((uint)i, width, width * pageAspect)).ToList();
-        if (preview.ItemsSource is List<Sheet> old && old.Count == sheets.Count && (old.Count == 0 || Math.Abs(old[0].Width - width) < 1)) return;
+        if (preview.ItemsSource is List<Sheet> current && current.Count == pages &&
+            Math.Abs(current[0].Height / current[0].Width - pageAspect) < .00001) return;
+        var sheets = Enumerable.Range(0, pages).Select(i => new Sheet((uint)i, PreviewWidth, pageAspect)).ToList();
         preview.ItemsSource = sheets; pageCount.Text = $"{sheets.Count} 页 · A4";
     }
     async void OnSheet(ListViewBase sender, ContainerContentChangingEventArgs args)
@@ -368,9 +372,7 @@ public sealed class PdfPage : Grid, IDisposable
         save.Click -= OnSave;
         ActualThemeChanged -= OnThemeChanged;
         preview.SizeChanged -= OnPreviewSizeChanged;
-        resizeSettle.Tick -= OnResizeSettled;
         revision++;
-        resizeSettle.Stop();
         warmPreview?.Dispose();
         warmPreview = null;
         ReleasePreview();

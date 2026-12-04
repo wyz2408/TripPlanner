@@ -125,10 +125,10 @@ internal static class FeatureTests
                 item["reservation"] = "旧备注"; item.O("bookingInfo")["confirmation"] = "OLD"; item.O("bookingInfo")["link"] = "https://example.com";
             }
             Check(JsonNode.DeepEquals(Contract.Read(envelope.ToJsonString()), p), "v5 转换应只删除废弃字段");
-            info["deadline"] = "2026-02-30"; Reject(() => Contract.Validate(p), "截止");
+            info["deadline"] = "入住前一天 18:00 前可免费取消";
+            Check(Contract.Read(Contract.Write(p)).Entries().Any(e => e.Item["bookingInfo"]?["deadline"]?.ToString() == info.S("deadline")));
             info["deadline"] = ""; info.Remove("contact"); Reject(() => Contract.Validate(p));
             var c = sample.Copy(); c.Entries().First(e => !Contract.HasBooking(e.Item)).Item["bookingInfo"] = BookingInfo.Empty(); Reject(() => Contract.Validate(c));
-            Reject(() => BookingInfo.CheckDate("2026-13-01"), "YYYY-MM-DD");
         });
 
         await testAsync("数据迁移到软件目录：项目、本机数据和教程状态", async () =>

@@ -402,7 +402,8 @@ function bookingSummary(b) {
   if (!M.hasBooking(b)) return '';
   const i = b.bookingInfo, parts = [];
   if (i.provider) parts.push(esc(i.provider));
-  if (i.deadline) { const late = b.booking === 'pending' && i.deadline < today(); parts.push(`截止 ${i.deadline.slice(5)}` + (late ? '<span class="late">（已过期）</span>' : '')); }
+  if (i.deadline && !M.isDate(i.deadline)) parts.push(esc(i.deadline));
+  else if (i.deadline) { const late = b.booking === 'pending' && i.deadline < today(); parts.push(`截止 ${i.deadline.slice(5)}` + (late ? '<span class="late">（已过期）</span>' : '')); }
   return parts.join('  ·  ');
 }
 function facts(b) {
@@ -655,7 +656,7 @@ function itemForm() {
     const i = b.bookingInfo;
     body += sec('booking', '预订与预约', row('', fld('预订状态', sel('booking', b.booking, Object.entries(M.bookings), 'data-re'))) +
       (b.booking === 'none' ? '' : row('c2', fld('预订平台 / 商家', txt('bookingInfo.provider', i.provider, 'maxlength="200"')), fld('联系方式', txt('bookingInfo.contact', i.contact, 'maxlength="200"'))) +
-      row('', fld('取消 / 付款截止', dateField('bookingInfo.deadline', i.deadline, true), '可留空'))));
+      row('', fld('取消 / 付款截止', txt('bookingInfo.deadline', i.deadline, 'maxlength="1000"'), '可留空'))));
   }
   body += sec('notes', '备注', row('', fld('备注', area('notes', b.notes))));
   return { title: '编辑' + M.types[type], body: `<div class="sections">${body}</div>`, foot: formFoot() };

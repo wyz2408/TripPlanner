@@ -475,7 +475,7 @@ public static class Forms
                 if (booking != null)
                     book.Fields.Add(new Field("常用平台", "", v => { info["provider"] = v; Build(); }, "Choice", Choices(booking.Platforms)));
                 book.Fields.Add(new Field("联系方式", info.S("contact"), v => info["contact"] = v.Trim(), hint: "电话或邮箱", maxLength: 200));
-                book.Fields.Add(new Field("取消 / 付款截止", info.S("deadline"), v => info["deadline"] = BookingInfo.CheckDate(v), hint: "YYYY-MM-DD，可留空", maxLength: 10));
+                book.Fields.Add(new Field("取消 / 付款截止", info.S("deadline"), v => info["deadline"] = v.Trim(), maxLength: 1000));
             }
             }
             Text(f.Section("备注"), b, "notes", "备注", 20000, "Multiline");
