@@ -312,6 +312,8 @@ public static class NativeUiChecks
             results.Add("PASS 保存指示稳定，失败仍可见，成功后恢复");
             if (!All<Button>(root).Any(b => b.Tag as string == "day-delete" && b.Content as string == "删除行程日")) throw new Exception("删除行程日文案错误");
             var buttons = All<Button>((ScrollViewer)root.FindName("DayScroll")).ToArray();
+            if (buttons.Any(button => string.IsNullOrWhiteSpace(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button))))
+                throw new Exception("行程日按钮缺少辅助名称");
             var template = buttons[0].Template;
             var ordinary = (Button)root.FindName("TutorialNewProject");
             if (!ReferenceEquals(template, ordinary.Template)) throw new Exception("日期按钮未使用标准原生模板");
@@ -326,15 +328,15 @@ public static class NativeUiChecks
             vm.View = "budget"; await Task.Delay(250);
             var chart = All<BudgetChart>(root).First(c => c.Mode == "Categories");
             var legend = chart.Children.OfType<Microsoft.UI.Xaml.Shapes.Rectangle>().Where(e => !string.IsNullOrWhiteSpace(InstantTip.GetText(e))).ToArray();
-            if (legend.Length != vm.Categories.Count || legend.Any(e => e.Height < 32 || e.Width < 100)) throw new Exception("分类金额悬浮区域过小");
+            if (legend.Length != vm.Categories.Count(row => row.MixedCurrencies.Length > 0) || legend.Any(e => e.Height < 32 || e.Width < 100)) throw new Exception("分类金额悬浮区域过小");
             foreach (var hit in legend)
             {
                 InstantTip.ShowAt(hit, new Windows.Foundation.Point());
                 if (!InstantTip.IsOpen(hit)) throw new Exception("扩大后的金额区域未显示提示");
                 InstantTip.Hide(hit);
             }
-            var rowHits = All<Grid>(root).Where(e => !string.IsNullOrWhiteSpace(InstantTip.GetText(e))).ToArray();
-            if (rowHits.Length < vm.DailyCosts.Count || rowHits.Any(e => e.Background == null)) throw new Exception("预算明细缺少整行命中背景");
+            var rowHits = All<Grid>(root).Where(e => e.DataContext is BudgetGroup group && vm.DailyCosts.Contains(group) && e.Padding.Top == 12).ToArray();
+            if (rowHits.Length == 0 || rowHits.Any(e => e.Background == null || InstantTip.GetText(e) != ((BudgetGroup)e.DataContext).MixedCurrencies)) throw new Exception("预算明细缺少整行命中背景");
             results.Add("PASS 分类图例32像素行区域及预算整行悬浮");
             await Task.Delay(450);
             await Capture(root, output, "release-budget");

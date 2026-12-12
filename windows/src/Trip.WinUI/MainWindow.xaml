@@ -113,13 +113,13 @@
               <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
-              <TextBlock Text="{Binding Title}" Style="{StaticResource SectionHeadingStyle}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding Title}" Style="{StaticResource SectionHeadingStyle}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Title}" />
               <TextBlock Text="{Binding SaveStatusText}" Visibility="{Binding HasProject,Converter={StaticResource Visible}}" ToolTipService.ToolTip="{Binding Status}" Style="{StaticResource CaptionStyle}" Margin="0,2,0,0" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" Visibility="{Binding HasProject,Converter={StaticResource Visible}}">
               <Button x:Name="TutorialAddItem" Style="{StaticResource AccentButtonStyle}" Content="添加模块" Tag="item-new" Click="OnAction" Height="36" />
               <Button x:Name="ProjectSettingsButton" Content="项目设置" Tag="settings" Click="OnAction" Height="36" />
-              <Button x:Name="TutorialExport" AutomationProperties.Name="导出菜单" Height="36" Style="{StaticResource AccentButtonStyle}">
+              <Button x:Name="TutorialExport" AutomationProperties.Name="导出菜单" Height="36">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <TextBlock Text="导出" VerticalAlignment="Center" />
                   <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" />
@@ -152,10 +152,10 @@
                 <ToggleButton Style="{StaticResource NavigationTabStyle}" x:Name="BookingsTab" Content="预订" Tag="tab|bookings" Click="OnAction" />
               </StackPanel>
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                <Button IsEnabled="{Binding CanUndo}" Tag="undo" Click="OnAction" ToolTipService.ToolTip="撤销 Ctrl+Z">
+                <Button IsEnabled="{Binding CanUndo}" Tag="undo" Click="OnAction" AutomationProperties.Name="撤销" ToolTipService.ToolTip="撤销 Ctrl+Z">
                   <FontIcon Glyph="" FontSize="14" />
                 </Button>
-                <Button IsEnabled="{Binding CanRedo}" Tag="redo" Click="OnAction" ToolTipService.ToolTip="重做 Ctrl+Y">
+                <Button IsEnabled="{Binding CanRedo}" Tag="redo" Click="OnAction" AutomationProperties.Name="重做" ToolTipService.ToolTip="重做 Ctrl+Y">
                   <FontIcon Glyph="" FontSize="14" />
                 </Button>
               </StackPanel>
@@ -187,17 +187,17 @@
                           </ItemsControl.ItemsPanel>
                           <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                              <Button Style="{StaticResource DaySelectorStyle}" Click="OnSelectDay" Padding="12,8" MinWidth="110" Margin="0,0,0,2" HorizontalContentAlignment="Left" Background="{Binding Active,Converter={StaticResource ProjectBrush}}">
+                              <Button Style="{StaticResource DaySelectorStyle}" Click="OnSelectDay" ToolTipService.ToolTip="{Binding City}" AutomationProperties.Name="{Binding Label}" AutomationProperties.HelpText="{Binding City}" Padding="12,8" MinWidth="110" Margin="0,0,0,2" HorizontalContentAlignment="Left" Background="{Binding Active,Converter={StaticResource ProjectBrush}}">
                                 <StackPanel Spacing="5">
                                   <TextBlock Text="{Binding Label}" Style="{StaticResource CaptionStyle}" />
-                                  <TextBlock Text="{Binding City}" ToolTipService.ToolTip="{Binding City}" FontSize="14" FontWeight="SemiBold" MaxWidth="200" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Text="{Binding City}" FontSize="14" FontWeight="SemiBold" MaxWidth="200" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                               </Button>
                             </DataTemplate>
                           </ItemsControl.ItemTemplate>
                         </ItemsControl>
                       </ScrollViewer>
-                      <Button x:Name="TutorialAddDay" Grid.Column="1" Content="＋" FontSize="25" FontWeight="Bold" Background="{ThemeResource AccentTintBrush}" Tag="day-new" Click="OnAction" Width="64" Height="60" VerticalAlignment="Top" ToolTipService.ToolTip="添加行程日" />
+                      <Button x:Name="TutorialAddDay" Grid.Column="1" Content="＋" FontSize="25" FontWeight="Bold" Background="{ThemeResource AccentTintBrush}" Tag="day-new" Click="OnAction" Width="64" Height="60" VerticalAlignment="Top" AutomationProperties.Name="添加行程日" ToolTipService.ToolTip="添加行程日" />
                     </Grid>
                     <StackPanel Spacing="20" Padding="0,0,0,20">
                       <Grid ColumnSpacing="16">
