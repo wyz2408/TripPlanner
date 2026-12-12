@@ -119,7 +119,7 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" Visibility="{Binding HasProject,Converter={StaticResource Visible}}">
               <Button x:Name="TutorialAddItem" Style="{StaticResource AccentButtonStyle}" Content="添加模块" Tag="item-new" Click="OnAction" Height="36" />
               <Button x:Name="ProjectSettingsButton" Content="项目设置" Tag="settings" Click="OnAction" Height="36" />
-              <Button x:Name="TutorialExport" AutomationProperties.Name="导出菜单" Height="36">
+              <Button x:Name="TutorialExport" AutomationProperties.Name="导出菜单" Height="36" Style="{StaticResource AccentButtonStyle}">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <TextBlock Text="导出" VerticalAlignment="Center" />
                   <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" />
