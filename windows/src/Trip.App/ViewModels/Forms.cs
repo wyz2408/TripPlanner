@@ -103,7 +103,16 @@ public static class Forms
     static void SelectNumber(FormSection s, JsonObject o, string key, string label, IReadOnlyList<Choice> choices) => s.Fields.Add(new Field(label, o[key]!.ToString(), v => o[key] = int.Parse(v), "Choice", choices));
     public static FormViewModel Project(JsonObject draft, Func<JsonObject, Task> save, bool create, RateUpdater? rates = null, bool budgetOnly = false)
     {
-        FormViewModel form = null!; form = new(create ? "新建旅行项目" : budgetOnly ? "预算及汇率设置" : "项目设置", () => save(draft));
+        FormViewModel form = null!; form = new(create ? "新建旅行项目" : budgetOnly ? "预算及汇率设置" : "项目设置", () =>
+        {
+            if (budgetOnly || draft.Features().B("multiPeople")) return save(draft);
+            var snapshot = draft.Copy();
+            var people = snapshot.Settings().A("participants");
+            foreach (var unnamed in people.Objects().Where(person => string.IsNullOrWhiteSpace(person.S("name"))).ToList())
+                people.Remove(unnamed);
+            if (people.Count == 0) people.Add(J.Obj(new { id = J.Id(), name = "我" }));
+            return save(snapshot);
+        });
         void CurrencyEditor(bool remove)
         {
             var money = draft.Money();
@@ -155,9 +164,29 @@ public static class Forms
             if (!budgetOnly)
             {
                 var basic = form.Section("基本信息"); Text(basic, draft, "name", "项目名称"); Text(basic, draft, "description", "简介", 500); SelectNumber(basic, s, "dayStart", "行程日起始编号", [new("1", "Day 1"), new("0", "Day 0")]); Select(basic, s, "timeZone", "默认时区", DefaultZones); Text(basic, draft, "notes", "项目备注", 20000, "Multiline");
-                var people = draft.Settings().A("participants"); foreach (var person in people.Objects().ToList()) { var part = new FormSection { Title = people.IndexOf(person) == 0 ? "同行人员" : "", InlineActions = true }; form.Sections.Add(part); Text(part, person, "name", "姓名"); part.Actions.Add(new("移除同行人", () => form.Run(() => { Contract.Require(people.Count > 1, "至少保留一位同行人员。"); people.Remove(person); Build(); }))); }
-                form.Section("").Actions.Add(new("增加一人", () => form.Run(() => { Contract.Require(people.Count < 100, "最多 100 人。"); people.Add(J.Obj(new { id = J.Id(), name = "" })); s.O("features")["multiPeople"] = true; Build(); })));
                 var features = form.Section("规划选项"); foreach (var (key, label) in new[] { ("multiPeople", "多人同行"), ("budget", "启用预算"), ("multiCurrency", "多货币"), ("multiTimezone", "多时区") }) features.Fields.Add(new Field(label, s.O("features").B(key), v => { s.O("features")[key] = v; Build(); }));
+                if (draft.Features().B("multiPeople"))
+                {
+                    var people = s.A("participants");
+                    foreach (var person in people.Objects().ToList())
+                    {
+                        var part = new FormSection { Title = people.IndexOf(person) == 0 ? "同行人员" : "", InlineActions = true };
+                        form.Sections.Add(part);
+                        Text(part, person, "name", "姓名");
+                        part.Actions.Add(new("移除同行人", () => form.Run(() =>
+                        {
+                            Contract.Require(people.Count > 1, "至少保留一位同行人员。");
+                            people.Remove(person);
+                            Build();
+                        })));
+                    }
+                    form.Section("").Actions.Add(new("增加一人", () => form.Run(() =>
+                    {
+                        Contract.Require(people.Count < 100, "最多 100 人。");
+                        people.Add(J.Obj(new { id = J.Id(), name = "" }));
+                        Build();
+                    })));
+                }
             }
             // Rows: budget alone, default currency beside the online-rate status, then the rates two per row.
             var money = form.Section("预算及汇率"); if (s.O("features").B("budget")) { Number(money, m, "budget", "预算上限（人民币）", true); money.Fields[^1].RowGroup = "budget"; }
@@ -234,17 +263,32 @@ public static class Forms
             SyncTransportFares();
         }
         string dayId = initialDay; FormViewModel f = null!; f = new("编辑" + Contract.Types[b.S("type")], () => { var snapshot = b.Copy(); return save(snapshot, Normalize(snapshot)); }); var days = p.A("days").Objects().Select(d => new Choice(d.S("id"), $"DAY {Planner.DayNumber(p, d)} · {d.S("date")} · {d.S("city")}")).ToList();
+        bool multiPeople = p.Features().B("multiPeople");
         void AddCost(FormSection cost, JsonObject owner)
         {
             if (!costDrafts.TryGetValue(owner, out var c))
-                costDrafts[owner] = c = owner["cost"] as JsonObject ?? J.Obj(new { amount = 0m, currency = p.Money().S("currency"), basis = "person", count = p.Settings().A("participants").Count });
-            cost.Fields.Add(new Field(!p.Features().B("multiCurrency") && c.S("currency") != p.Money().S("currency") ? $"金额（{c.S("currency")}）" : "金额", owner["cost"] == null ? "" : c["amount"]!.ToString(), value =>
+            {
+                c = owner["cost"] as JsonObject ?? (multiPeople
+                    ? J.Obj(new { amount = 0m, currency = p.Money().S("currency"), basis = "person", count = p.Settings().A("participants").Count })
+                    : J.Obj(new { amount = 0m, currency = p.Money().S("currency"), basis = "total" }));
+                costDrafts[owner] = c;
+            }
+            string displayAmount = owner["cost"] == null ? "" : multiPeople || c.S("basis") == "total"
+                ? c["amount"]!.ToString()
+                : Planner.CostTotal(c).ToString(CultureInfo.InvariantCulture);
+            cost.Fields.Add(new Field(!p.Features().B("multiCurrency") && c.S("currency") != p.Money().S("currency") ? $"金额（{c.S("currency")}）" : "金额", displayAmount, value =>
             {
                 if (string.IsNullOrWhiteSpace(value)) { owner["cost"] = null; return; }
                 if (!decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) || amount < 0 || amount > 999999999) throw new InvalidDataException("金额须为 0–999999999 的数字。");
+                if (!multiPeople)
+                {
+                    c["basis"] = "total";
+                    c.Remove("count");
+                }
                 c["amount"] = amount; if (owner["cost"] == null) owner["cost"] = c;
             }, hint: "留空表示无金额"));
             if (p.Features().B("multiCurrency")) Select(cost, c, "currency", "币种", Choices(Contract.CurrencyMap(p)));
+            if (!multiPeople) return;
             Select(cost, c, "basis", "计价方式", [new("person", "每人"), new("total", "合计")], () => { if (c.S("basis") == "total") c.Remove("count"); else c["count"] = p.Settings().A("participants").Count; Build(); });
             if (c.S("basis") == "person") SelectNumber(cost, c, "count", "计价人数", Enumerable.Range(1, p.Settings().A("participants").Count).Select(n => new Choice(n.ToString(), $"{n} 人")).ToList());
         }

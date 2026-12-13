@@ -86,7 +86,7 @@ public static class ModulePresentation
         var facts = new List<ModuleFact>();
         if (b.S("type") == "stay") facts.Add(new("行动", b.S("action")));
         else if (b.S("location") != "") facts.Add(new("地点", b.S("location")));
-        if (b["cost"] is JsonObject c) facts.Add(new("金额", $"{c.S("currency")} {c.N("amount"):N2}" + (c.S("basis") == "person" ? $" / 人 × {c.I("count")}  ·  合计 {Planner.Planned(b):N2}" : "  ·  合计")));
+        if (b["cost"] is JsonObject c) facts.Add(new("金额", Planner.CostText(c, p.Features().B("multiPeople"))));
         if (b.S("notes") != "") facts.Add(new("备注", b.S("notes")));
         return facts;
     }
@@ -105,7 +105,7 @@ public static class ModulePresentation
                 var start = Contract.PointUtc(p, l.O("departure")); var end = Contract.PointUtc(p, l.O("arrival"));
                 if (start != null && end != null) { var span = (end - start)!.Value; time += "  ·  " + Planner.Duration((int)span.TotalMinutes); }
             }
-            return new TransportRow(b["multiLeg"]?.GetValue<bool>() == true || b.A("legs").Count > 1 ? $"第 {i + 1} 程" : "行程", l.S("from") + " → " + l.S("to"), string.Join(" · ", new[] { l.S("mode"), l.S("service"), l.S("seat") }.Where(x => x != "")), time, l["cost"] is JsonObject fare ? "金额：" + Planner.CostText(fare) : "", i > 0);
+            return new TransportRow(b["multiLeg"]?.GetValue<bool>() == true || b.A("legs").Count > 1 ? $"第 {i + 1} 程" : "行程", l.S("from") + " → " + l.S("to"), string.Join(" · ", new[] { l.S("mode"), l.S("service"), l.S("seat") }.Where(x => x != "")), time, l["cost"] is JsonObject fare ? "金额：" + Planner.CostText(fare, p.Features().B("multiPeople")) : "", i > 0);
         }).ToList();
     }
 }

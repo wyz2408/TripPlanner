@@ -46,10 +46,14 @@ public static class BudgetWorkbook
                             value is decimal amount ? new XElement(Sheet + "v", amount) :
                             new object[] { new XAttribute("t", "inlineStr"), new XElement(Sheet + "is", new XElement(Sheet + "t", value)) }))));
                 }
+                bool multiPeople = project.Features().B("multiPeople");
+                void CostRow(object people, params object[] fields) =>
+                    Row(multiPeople ? [.. fields, people] : fields);
+
                 bool multi = project.Features().B("multiCurrency");
                 string currency = project.Money().S("currency");
-                if (multi) Row("日期", "类别", "事项", "币种", "原币金额", "折合人民币", "计价人数");
-                else Row("日期", "类别", "事项", $"金额（{currency}）", "计价人数");
+                if (multi) CostRow("计价人数", "日期", "类别", "事项", "币种", "原币金额", "折合人民币");
+                else CostRow("计价人数", "日期", "类别", "事项", $"金额（{currency}）");
                 var rows = Planner.Rows(project);
                 decimal? total = 0;
                 decimal? Rate(string code) => code == "CNY" ? 1m : project.Money().O("rates")[code]?.GetValue<decimal>();
@@ -57,7 +61,7 @@ public static class BudgetWorkbook
                 {
                     object people = row.People.HasValue ? (decimal)row.People.Value : "";
                     if (multi)
-                        Row(row.Date, row.Category, row.Name, row.Currency, row.Amount, (object?)Planner.Sum(project, [row]).Total ?? "汇率待填写", people);
+                        CostRow(people, row.Date, row.Category, row.Name, row.Currency, row.Amount, (object?)Planner.Sum(project, [row]).Total ?? "汇率待填写");
                     else
                     {
                         decimal? amount = row.Amount;
@@ -65,16 +69,19 @@ public static class BudgetWorkbook
                             amount = row.Amount * Rate(row.Currency) / Rate(currency);
                         if (amount.HasValue) amount = Planner.Round(amount.Value);
                         total += amount;
-                        Row(row.Date, row.Category, row.Name, (object?)amount ?? "汇率待填写", people);
+                        CostRow(people, row.Date, row.Category, row.Name, (object?)amount ?? "汇率待填写");
                     }
                 }
                 int lastDetail = index;
-                if (multi) Row("", "", "合计人民币", "", "", (object?)Planner.Sum(project, rows).Total ?? "汇率待填写", "");
-                else Row("", "", "合计", (object?)total ?? "汇率待填写", "");
+                if (multi) CostRow("", "", "", "合计人民币", "", "", (object?)Planner.Sum(project, rows).Total ?? "汇率待填写");
+                else CostRow("", "", "", "合计", (object?)total ?? "汇率待填写");
+                int[] widths = multi ? [14, 14, 48, 10, 18, 18] : [14, 14, 48, 20];
+                if (multiPeople) widths = [.. widths, 12];
+                char lastColumn = (char)('A' + widths.Length - 1);
                 Part("xl/worksheets/sheet1.xml", new XElement(Sheet + "worksheet",
-                    new XElement(Sheet + "cols", (multi ? new[] { 14, 14, 48, 10, 18, 18, 12 } : new[] { 14, 14, 48, 20, 12 }).Select((w,i) => new XElement(Sheet + "col",
+                    new XElement(Sheet + "cols", widths.Select((w,i) => new XElement(Sheet + "col",
                         new XAttribute("min", i+1), new XAttribute("max", i+1), new XAttribute("width", w), new XAttribute("customWidth", 1)))),
-                    data, new XElement(Sheet + "autoFilter", new XAttribute("ref", $"A1:{(multi ? 'G' : 'E')}{lastDetail}"))));
+                    data, new XElement(Sheet + "autoFilter", new XAttribute("ref", $"A1:{lastColumn}{lastDetail}"))));
             }
             File.Move(temp, path, true);
         }
