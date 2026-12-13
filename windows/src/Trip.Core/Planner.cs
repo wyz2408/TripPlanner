@@ -55,12 +55,15 @@ public static class Planner
             foreach (var leg in item.A("legs").Objects()) if (leg["cost"] is JsonObject fare) yield return fare;
     }
     public static decimal Planned(JsonObject item) => Costs(item).Sum(CostTotal);
-    public static string CostText(JsonObject cost) => $"{cost.S("currency")} {cost.N("amount"):N2}" +
+    public static string CostText(JsonObject cost, bool multiPeople = true) => !multiPeople
+        ? $"{cost.S("currency")} {CostTotal(cost):N2}"
+        : $"{cost.S("currency")} {cost.N("amount"):N2}" +
         (cost.S("basis") == "person" ? $" / 人 × {cost.I("count")}  ·  合计 {CostTotal(cost):N2}" : "  ·  合计");
     public static string AmountSummary(JsonObject item) => string.Join("；", Costs(item).GroupBy(c => c.S("currency")).Select(g => $"{g.Key} {g.Sum(CostTotal):N2}"));
     public static List<CostRow> Rows(JsonObject project)
     {
-        static int? People(JsonObject cost) => cost.S("basis") == "person" ? cost.I("count") : null;
+        bool multiPeople = project.Features().B("multiPeople");
+        int? People(JsonObject cost) => multiPeople && cost.S("basis") == "person" ? cost.I("count") : null;
         var rows = new List<CostRow>();
         var dates = project.A("days").Objects().ToDictionary(d => d.S("id"), d => d.S("date"));
         foreach (var (day, item) in project.Entries())
@@ -109,11 +112,11 @@ public static class Planner
         var lines = new List<string>(); if (b.S("type") == "transport") foreach (var (l, i) in b.A("legs").Objects().Select((l, i) => (l, i)))
             {
                 var timing = l.O("timing"); string time = ""; if (timing.S("mode") == "duration") time = Duration(timing.I("minutes")); if (timing.S("mode") == "period") time = timing.S("label"); if (timing.S("mode") == "time") { string Point(JsonObject t) => p.A("days").Objects().First(d => d.S("id") == t.S("dayId")).S("date") + " " + t.S("time") + " " + t.S("zone"); time = Point(l.O("departure")) + " → " + Point(l.O("arrival")); var a = Contract.PointUtc(p, l.O("departure")); var z = Contract.PointUtc(p, l.O("arrival")); if (a != null && z != null) time += " · " + Duration((int)(z - a)!.Value.TotalMinutes); }
-                if (costs && l["cost"] is JsonObject fare) time += (time == "" ? "" : "\n") + "金额：" + CostText(fare);
+                if (costs && l["cost"] is JsonObject fare) time += (time == "" ? "" : "\n") + "金额：" + CostText(fare, p.Features().B("multiPeople"));
                 lines.Add($"第{i + 1}程  {l.S("from")} → {l.S("to")}\n{string.Join(" · ", new[] { l.S("mode"), l.S("service"), l.S("seat"), time }.Where(x => x != ""))}");
             }
         else if (b.S("type") == "stay") lines.Add("行动：" + b.S("action")); else if (b.S("location") != "") lines.Add("地点：" + b.S("location"));
-        foreach (var (label, text) in BookingInfo.Fields(b)) lines.Add(label + "：" + text); if (costs && b["cost"] is JsonObject c) lines.Add($"金额：{c.S("currency")} {c.N("amount"):N2}" + (c.S("basis") == "person" ? $" / 人 × {c.I("count")}" : "")); if (notes && b.S("notes") != "") lines.Add("备注：" + b.S("notes")); return string.Join("\n", lines);
+        foreach (var (label, text) in BookingInfo.Fields(b)) lines.Add(label + "：" + text); if (costs && b["cost"] is JsonObject c) lines.Add("金额：" + CostText(c, p.Features().B("multiPeople"))); if (notes && b.S("notes") != "") lines.Add("备注：" + b.S("notes")); return string.Join("\n", lines);
     }
     public static JsonObject Duplicate(JsonObject p)
     {

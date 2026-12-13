@@ -96,6 +96,7 @@ internal static class Program
             Check(costs.All(r => r.Name == "杭州 → 酒店")); Check(costs[1].Date == next.S("date") && Planner.Sum(trip).Total == 25);
             var workbook = Path.Combine(output, "multi-leg.xlsx");
             trip.Features()["multiCurrency"] = true;
+            trip.Features()["multiPeople"] = true;
             BudgetWorkbook.Save(workbook, trip);
             using (var archive = System.IO.Compression.ZipFile.OpenRead(workbook))
             using (var sheet = archive.GetEntry("xl/worksheets/sheet1.xml")!.Open())

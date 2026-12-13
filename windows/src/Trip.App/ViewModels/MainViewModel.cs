@@ -225,7 +225,7 @@ public sealed class MainViewModel : ObservableObject
             {
                 var id = b.S("id"); var facts = ModulePresentation.Facts(Project!, b); var booking = BookingSummary(b);
                 if (booking != "") { int at = facts.FindIndex(x => x.Label is "金额" or "备注"); facts.Insert(at < 0 ? facts.Count : at, new("预订", booking)); }
-                var row = new ItemRow { ContentKey = b.ToJsonString() + "|" + booking, Id = id, Kind = b.S("type"), Title = Planner.Title(b), Type = Contract.Types[b.S("type")], Time = Planner.Schedule(b).Replace(" — ", "\n"), Facts = facts, Legs = ModulePresentation.Legs(Project!, b), Details = Planner.Details(Project!, b), Booking = b.S("booking") is "pending" or "booked" ? Contract.Bookings[b.S("booking")] : "", CanUp = i > 0, CanDown = i < count - 1 };
+                var row = new ItemRow { ContentKey = b.ToJsonString() + "|" + booking + "|" + Project!.Features().B("multiPeople"), Id = id, Kind = b.S("type"), Title = Planner.Title(b), Type = Contract.Types[b.S("type")], Time = Planner.Schedule(b).Replace(" — ", "\n"), Facts = facts, Legs = ModulePresentation.Legs(Project!, b), Details = Planner.Details(Project!, b), Booking = b.S("booking") is "pending" or "booked" ? Contract.Bookings[b.S("booking")] : "", CanUp = i > 0, CanDown = i < count - 1 };
                 if (b.S("type") == "checklist") foreach (var (c, index) in b.A("checks").Objects().Select((c, i) => (c, i))) { var check = new CheckRow(c.S("text")) { Done = c.B("done"), Change = v => SetCheck(id, index, v) }; row.Checks.Add(check); }
                 nextItems.Add(row);
             }

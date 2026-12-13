@@ -63,7 +63,8 @@ public static class ExportService
             if (pages.Count == 1 && p.A("days").Count > 0)
             {
                 var allDays = p.A("days").Objects().ToList();
-                string summary = $"{allDays[0].S("date")} — {allDays[^1].S("date")}  ·  {allDays.Count} 个行程日  ·  出行人数：{p.Settings().A("participants").Count} 人";
+                string summary = $"{allDays[0].S("date")} — {allDays[^1].S("date")}  ·  {allDays.Count} 个行程日";
+                if (p.Features().B("multiPeople")) summary += $"  ·  出行人数：{p.Settings().A("participants").Count} 人";
                 foreach (var line in Wrap(summary, 9, false, width - 2 * SideMargin))
                 { page.Runs.Add(new(line, SideMargin, y, 9, false, BodyInk)); y += 14; }
             }
@@ -230,7 +231,7 @@ public static class ExportService
                     else if (timing.S("mode") == "period") Field("时段", timing.S("label"));
                     if (timing.S("mode") != "time" && depart.S("dayId") != arrive.S("dayId"))
                         Field("日期", p.A("days").Objects().First(d => d.S("id") == depart.S("dayId")).S("date") + " → " + p.A("days").Objects().First(d => d.S("id") == arrive.S("dayId")).S("date"));
-                    if (options.Costs && leg["cost"] is JsonObject fare) lines.Add(new(Planner.CostText(fare), "金额", Color: HeadingInk, Before: AmountRuleGap, Leg: legNumber));
+                    if (options.Costs && leg["cost"] is JsonObject fare) lines.Add(new(Planner.CostText(fare, p.Features().B("multiPeople")), "金额", Color: HeadingInk, Before: AmountRuleGap, Leg: legNumber));
                 }
             }
             else if (item.S("type") == "stay") Field("行动", item.S("action"), before: 0);
@@ -240,7 +241,7 @@ public static class ExportService
             if (item.S("type") == "checklist")
                 foreach (var check in item.A("checks").Objects()) Field(check.B("done") ? "已完成" : "待办", check.S("text"));
             if (options.Costs && item["cost"] is JsonObject cost)
-                lines.Add(new(Planner.CostText(cost), "金额", Color: HeadingInk, Before: AmountRuleGap));
+                lines.Add(new(Planner.CostText(cost, p.Features().B("multiPeople")), "金额", Color: HeadingInk, Before: AmountRuleGap));
             return lines;
         }
         void Card(JsonObject item, bool firstOfDay)

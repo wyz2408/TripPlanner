@@ -33,6 +33,27 @@ internal static class UiTests
                 Field("计价方式").Value = "total"; Assert(Planner.Costs(item).All(c => !c.ContainsKey("count")), "合计残留count"); if (type == "stay") { Field("行动").Value = "退房"; Assert(!item.ContainsKey("booking") && !item.ContainsKey("reservation") && !item.ContainsKey("cost"), "退房条件字段错误"); }
             }
         });
+        test("单人模式隐藏同行人员及计价选项，保留既有费用总额", () =>
+        {
+            var p = sample.Copy();
+            var settings = Forms.Project(p, _ => Task.CompletedTask, false);
+            Field Toggle() => settings.Sections.SelectMany(section => section.Fields).Single(field => field.Label == "多人同行");
+            Toggle().Flag = false;
+            Assert(settings.Sections.All(section => section.Title != "同行人员"), "关闭后仍显示同行人员");
+            Toggle().Flag = true;
+            Assert(settings.Sections.Any(section => section.Title == "同行人员"), "重新开启后未恢复同行人员");
+            Toggle().Flag = false;
+
+            var day = p.A("days")[0]!.S("id");
+            var item = Planner.Item("activity", p, day);
+            item["cost"] = J.Obj(new { amount = 40m, currency = "CNY", basis = "person", count = 2 });
+            var fields = Forms.Item(p, item, day, (_, _) => Task.CompletedTask).Sections.SelectMany(section => section.Fields).ToList();
+            Assert(fields.All(field => field.Label is not ("计价方式" or "计价人数")), "单人模式仍显示计价选项");
+            var amount = fields.Single(field => field.Label == "金额");
+            Assert(decimal.Parse(amount.Value) == 80m && Planner.Planned(item) == 80m, "既有费用总额应保留");
+            amount.Value = "95";
+            Assert(Planner.Planned(item) == 95m && !item.O("cost").ContainsKey("count"), "单人金额应按合计保存");
+        });
         test("常用预约平台跨项目保存和选用", () =>
         {
             var dir = Path.Combine(output, "platforms-" + Guid.NewGuid().ToString("N"));
@@ -67,6 +88,7 @@ internal static class UiTests
             Assert(item.O("schedule").I("endDayOffset") == 0 && !form.Sections.SelectMany(s => s.Fields).Any(f => f.Label == "结束日期"), "取消跨天未清理");
             Get("住宿计价").Value = "total";
             Assert(Get("入住行程日").RowGroup == "stayDates" && Get("离店行程日").RowGroup == "stayDates", "住宿日期未分配到同一行");
+            p.Features()["multiPeople"] = true;
             var settings = Forms.Project(p, _ => Task.CompletedTask, false);
             var zones = settings.Sections.SelectMany(s => s.Fields).Single(f => f.Label == "默认时区").Choices;
             Assert(zones.Select(z => z.Key).ToHashSet().SetEquals(Contract.Zones) && zones.Single(z => z.Key == "Asia/Shanghai").Label.Contains("北京"), "默认时区选项不完整");
@@ -177,9 +199,10 @@ internal static class UiTests
             var f = Forms.Item(p, item.Copy(), p.A("days")[0]!.S("id"), (_, _) => Task.CompletedTask);
             Assert(f.Sections.SelectMany(x => x.Fields).Any(x => x.Label == "金额"), "预算错误控制金额");
             Assert(ModulePresentation.Facts(p, item).Any(x => x.Label == "金额"), "展示遗漏金额");
+            p.Features()["multiPeople"] = true;
             var settings = Forms.Project(p, _ => Task.CompletedTask, false);
             Assert(!settings.Sections.SelectMany(x => x.Fields).Any(x => x.Label == "预算上限（人民币）"), "关闭预算仍显示预算输入");
-            Assert(settings.Sections.Where(x => x.Title != "").Select(x => x.Title).Take(4).SequenceEqual(new[] { "基本信息", "同行人员", "规划选项", "预算及汇率" }), "项目设置分组顺序错误");
+            Assert(settings.Sections.Where(x => x.Title != "").Select(x => x.Title).Take(4).SequenceEqual(new[] { "基本信息", "规划选项", "同行人员", "预算及汇率" }), "项目设置分组顺序错误");
         });
         MainViewModel? vm = null; MainWindow? window = null;
         test("WPF主窗口XAML加载与样例页面渲染", () =>

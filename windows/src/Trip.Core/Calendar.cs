@@ -59,7 +59,7 @@ public static class CalendarExport
                         var start = Point(p, l.O("departure")); if (start == null) continue;
                         var info = new List<string> { $"第 {index + 1} 程  {l.S("from")} → {l.S("to")}" };
                         info.AddRange(new[] { l.S("mode"), l.S("service"), l.S("seat") }.Where(x => x != ""));
-                        if (options.Costs && l["cost"] is JsonObject fare) info.Add("金额：" + Planner.CostText(fare));
+                        if (options.Costs && l["cost"] is JsonObject fare) info.Add("金额：" + Planner.CostText(fare, p.Features().B("multiPeople")));
                         info.AddRange(BookingInfo.Fields(b).Select(f => f.Label + "：" + f.Text));
                         string description = Join([.. info, b.S("notes") == "" ? "" : "备注：" + b.S("notes")]);
                         string summary = string.Join(" ", new[] { l.S("mode"), l.S("service") }.Where(x => x != "")) + " · " + l.S("from") + " → " + l.S("to");
