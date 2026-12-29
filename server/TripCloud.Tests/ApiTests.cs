@@ -15,7 +15,7 @@ using Xunit;
 
 namespace TripCloud.Tests;
 
-public sealed class ApiTests : IAsyncLifetime
+public sealed partial class ApiTests : IAsyncLifetime
 {
     private const string Password = "local fixture only 77";
     private const string Email = "person@example.invalid";
@@ -46,7 +46,7 @@ public sealed class ApiTests : IAsyncLifetime
             {
                 ["Cloud:Directory"] = folder, ["Cloud:Port"] = "0",
                 ["Cloud:AdminPort"] = adminPort.ToString(),
-                ["Cloud:StorageKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+                ["Cloud:ChatBytes"] = "20000", ["Cloud:StorageKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             });
             b.Services.AddSingleton<TimeProvider>(clock);
         });

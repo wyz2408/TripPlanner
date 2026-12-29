@@ -72,6 +72,7 @@ namespace TripCloud
             services.Configure<PasswordHasherOptions>(o => o.IterationCount = 220_000);
             services.AddSingleton(sp => new DummyPassword(new PasswordHasher<Account>(
                 sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<PasswordHasherOptions>>())));
+            services.AddScoped<Chat>();
             services.AddSingleton(new Vault(key, folder));
             services.AddHostedService<ExpiryWorker>();
             services.AddRateLimiter(o =>
@@ -93,6 +94,8 @@ namespace TripCloud
                     {
                         PermitLimit = 20, Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6, QueueLimit = 0
                     }));
+                o.AddConcurrencyLimiter("poll", limits => limits.PermitLimit = 20);
+                o.AddConcurrencyLimiter("images", limits => limits.PermitLimit = 1);
                 o.AddConcurrencyLimiter("sync", limits =>
                 {
                     limits.PermitLimit = 2;
@@ -135,6 +138,7 @@ namespace TripCloud
             app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
             app.MapAccounts();
             app.MapSync();
+            Chat.Map(app);
             if (admin.Enabled) admin.Map(app);
             return app;
         }

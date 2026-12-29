@@ -137,7 +137,11 @@ public sealed class ExpiryWorker(IServiceScopeFactory scopes, TimeProvider clock
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<Store>();
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
+        if (!scope.ServiceProvider.GetRequiredService<Vault>().HasRoom(0))
+            log.LogWarning("Less than 1 GiB disk space available. New chat content and sync uploads are restricted.");
         await using var tx = await db.Database.BeginTransactionAsync(token);
+        await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM ChatFiles WHERE Expires<={now}", token);
+        await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM ChatGrants WHERE Until<={now}", token);
         var expired = await db.Documents.AsNoTracking().Where(d => d.Expires <= now)
             .OrderBy(d => d.Expires).ThenBy(d => d.Owner).ThenBy(d => d.Revision)
             .Select(d => new { d.Owner, d.Kind, d.Key, d.Length }).Take(100).ToListAsync(token);

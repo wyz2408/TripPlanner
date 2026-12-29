@@ -72,7 +72,7 @@ public static class Accounts
         return Results.NoContent();
     }
 
-    private static bool ValidEmail(string? value) =>
+    internal static bool ValidEmail(string? value) =>
         value is { Length: > 3 and <= 254 } && value.All(c => c > ' ' && c < 127) &&
         MailAddress.TryCreate(value, out var address) && address.Address == value &&
         address.Host.Contains('.') && !address.Host.EndsWith('.');
