@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>TripPlanner · 云服务管理</title>
+<link rel="stylesheet" href="/admin/site.css">
+<script defer src="/admin/site.js"></script>
+</head>
+<body>
+<svg width="0" height="0" class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+ <symbol id="map" viewBox="0 0 24 24"><path d="m2 5 7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17"/></symbol>
+ <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20c0-8 14-8 14 0m0-16a4 4 0 0 1 0 8m2 3q4 1 4 5"/></symbol>
+ <symbol id="dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/></symbol>
+ <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></symbol>
+ <symbol id="exit" viewBox="0 0 24 24"><path d="M11 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6m-1-9h12m-5-5 5 5-5 5"/></symbol>
+ <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8.5 8.5 0 1 0 0 6M20 4v6h-6"/></symbol>
+ <symbol id="device" viewBox="0 0 24 24"><path d="M10 16H4q-2 0-2-2V6q0-2 2-2h13q2 0 2 2v1M8 16v4m-3 0h6"/><rect x="14" y="10" width="8" height="12" rx="1.6"/><path d="M17 19h2"/></symbol>
+ <symbol id="bin" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+ <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+ <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+ <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+</svg>
+<header><div class="wrap row">
+ <div class="brand"><svg><use href="#map"/></svg>TripPlanner</div>
+ <nav hidden aria-label="管理页面">
+  <button id="overview" aria-current="page"><svg><use href="#dashboard"/></svg>仪表盘</button>
+  <button id="accounts"><svg><use href="#people"/></svg>用户</button>
+ </nav>
+ <div id="tools" hidden>
+  <button id="change" aria-label="更改管理员密码"><svg><use href="#lock"/></svg>更改密码</button>
+  <button id="logout"><svg><use href="#exit"/></svg>退出</button>
+ </div>
+</div></header>
+<main class="wrap">
+ <form id="login" class="surface">
+  <h1>云服务管理</h1>
+  <label>管理员密码<input type="password" id="key" autocomplete="current-password" required maxlength="128"></label>
+  <p role="alert" class="error"></p>
+  <button class="primary">登录</button>
+ </form>
+ <div id="workspace" hidden>
+  <div class="row title">
+   <h1 tabindex="-1">仪表盘</h1>
+   <span id="updated"></span><button id="reload"><svg><use href="#refresh"/></svg>刷新</button>
+  </div>
+  <p class="error" role="alert" id="notice"></p>
+  <section id="summary" aria-label="服务概况">
+   <dl class="metrics surface">
+    <div><dt><svg><use href="#people"/></svg>注册用户</dt><dd id="total"></dd></div>
+    <div><dt><svg><use href="#map"/></svg>云端行程</dt><dd id="trips"></dd></div>
+    <div><dt><svg><use href="#bin"/></svg>回收站行程</dt><dd id="recycled"></dd></div>
+    <div><dt><svg><use href="#device"/></svg>已登录设备</dt><dd id="devices"></dd></div>
+   </dl>
+   <div class="columns">
+    <section class="surface">
+     <h2>用户存储分布</h2>
+     <div class="composition">
+      <div class="chart">
+       <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="51"/><g id="segments"></g></svg>
+       <div><span>合计</span><strong id="bytes"></strong></div>
+      </div>
+      <dl class="parts">
+       <div><dt>云端行程</dt><dd id="activeSize"></dd></div>
+       <div><dt>回收站</dt><dd id="binSize"></dd></div>
+       <div><dt>头像与设置</dt><dd id="otherSize"></dd></div>
+      </dl>
+     </div>
+    </section>
+    <section class="surface resources">
+     <h2>服务器资源</h2>
+     <div class="row">磁盘用量<strong id="disk"></strong></div>
+     <progress id="usage" aria-label="磁盘用量"></progress>
+     <p id="free"></p>
+     <div class="row">服务进程内存<strong id="memory"></strong></div>
+    </section>
+   </div>
+   <h2>账户管理</h2>
+   <div class="surface policies">
+    <div class="row"><strong>新用户注册</strong><span id="policy"></span><button id="reg"></button></div>
+    <button id="openUsers"><strong>用户状态</strong><span id="enabled"></span><svg><use href="#chevron"/></svg></button>
+    <button id="openFull"><strong>已用满配额</strong><span id="full"></span><svg><use href="#chevron"/></svg></button>
+   </div>
+  </section>
+  <section id="directory" hidden aria-label="用户管理">
+   <div class="row filters">
+    <label class="search"><svg><use href="#search"/></svg><input type="search" placeholder="搜索邮箱" aria-label="搜索邮箱" id="filter"></label>
+    <select id="state" aria-label="筛选用户"><option value="">全部用户</option><option value="active">正常</option><option value="disabled">已停用</option><option value="full">已用满配额</option></select>
+    <span id="count" role="status"></span>
+   </div>
+   <div class="surface directory">
+    <div class="line labels"><span>用户邮箱</span><span>状态</span><span>行程</span><span>设备</span><span>用量 / 配额</span></div>
+    <div id="list"></div><p id="empty">暂无注册用户</p>
+   </div>
+  </section>
+ </div>
+</main>
+<dialog id="detail" aria-labelledby="email">
+ <button class="close" aria-label="关闭"><svg><use href="#close"/></svg></button>
+ <h2 id="email"></h2><p id="condition"></p>
+ <dl id="facts"></dl>
+ <p class="error" role="alert"></p>
+ <button id="quota">调整配额</button>
+ <button id="revoke">退出所有设备</button>
+ <button id="toggle"></button>
+</dialog>
+<dialog id="action" aria-labelledby="actionName">
+ <form id="editor">
+  <h2 id="actionName"></h2><p id="description"></p>
+  <div id="passwords" hidden>
+   <label>当前密码<input type="password" id="current" autocomplete="current-password" maxlength="128" required></label>
+   <label>新密码<input type="password" id="newKey" autocomplete="new-password" placeholder="12 至 128 个字符" minlength="12" maxlength="128" required></label>
+   <label>确认新密码<input type="password" id="confirmKey" autocomplete="new-password" maxlength="128" required></label>
+  </div>
+  <label id="amount" hidden>存储配额（MB）<input type="number" id="mb" min="0" max="1000000" step="0.000001" required></label>
+  <p class="error" role="alert"></p>
+  <div class="row"><button type="button" class="close">取消</button><button id="apply" class="primary">确认</button></div>
+ </form>
+</dialog>
+<div id="toast" role="status"></div>
+</body></html>
