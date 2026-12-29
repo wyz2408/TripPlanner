@@ -79,6 +79,7 @@ internal sealed partial class Chat(Store db, Vault vault, TimeProvider clock, IC
     {
         using var scope = app.Services.CreateScope();
         ChatSchema.Install(scope.ServiceProvider.GetRequiredService<Store>());
+        ShareSchema.Install(scope.ServiceProvider.GetRequiredService<Store>());
         var limiter = PartitionedRateLimiter.Create<string, string>(key =>
             RateLimitPartition.GetSlidingWindowLimiter(key, s => new SlidingWindowRateLimiterOptions
             {
@@ -109,6 +110,7 @@ internal sealed partial class Chat(Store db, Vault vault, TimeProvider clock, IC
             }
             return await next(ctx);
         });
+        MapShares(g.MapGroup("/shares"));
         g.MapGet("/me", (Chat c) => c.Run(false, c.MyProfile));
         g.MapPut("/me", (Chat c, EditProfile input) => c.Run(true, () => c.Update(input)));
         g.MapPost("/search", (Chat c, Lookup input) => c.Run(true, () => c.Search(input)));

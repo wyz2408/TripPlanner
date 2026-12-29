@@ -69,7 +69,7 @@ internal sealed partial class Chat
     private static Document Envelope(string owner, string kind, string key, byte[]? payload = null) =>
         new() { Owner = owner, Kind = "chat-" + kind, Key = key, Payload = payload };
     private record MessageDto(long MessageId, string ConversationId, string SenderId, string ClientMessageId,
-        string Type, string? Text, string? ImageId, long SentAt, long? RecalledAt, bool Deleted);
+        string Type, string? Text, string? ImageId, long SentAt, long? RecalledAt, bool Deleted, string? InviteId);
 
     private MessageDto Decode(Pair p, Microsoft.Data.Sqlite.SqliteDataReader r)
     {
@@ -79,11 +79,11 @@ internal sealed partial class Chat
         var text = hidden || r.IsDBNull(3) ? null :
             Encoding.UTF8.GetString(vault.Open(Envelope(sender, "text", p.Id + "/" + client, (byte[])r[3])));
         return new MessageDto(r.GetInt64(8), p.Id, sender, client, r.GetString(2), text, hidden ? null : Str(r, 4),
-            r.GetInt64(5), Num(r, 6), hidden);
+            r.GetInt64(5), Num(r, 6), hidden, hidden || !r.IsDBNull(6) ? null : Str(r,9));
     }
 
     private MessageDto? Message(Pair p, long id) => Rows($"""
-        SELECT Sender,Client,Kind,Body,File,Sent,Recalled,CASE WHEN {p.First} THEN HideA ELSE HideB END,Id
+        SELECT Sender,Client,Kind,Body,File,Sent,Recalled,CASE WHEN {p.First} THEN HideA ELSE HideB END,Id,(SELECT Id FROM ShareInvites WHERE Message=ChatMessages.Id)
         FROM ChatMessages WHERE Pair={p.Id} AND Id={id}
         """, r => Decode(p, r)).SingleOrDefault();
 
@@ -92,7 +92,7 @@ internal sealed partial class Chat
         if (before <= 0) return Fail("invalid_cursor");
         if (Member(id) is not Pair p) return Missing();
         var page = Rows($"""
-            SELECT Sender,Client,Kind,Body,File,Sent,Recalled,0,Id FROM ChatMessages
+            SELECT Sender,Client,Kind,Body,File,Sent,Recalled,0,Id,(SELECT Id FROM ShareInvites WHERE Message=ChatMessages.Id) FROM ChatMessages
             WHERE Pair={id} AND Id<{before ?? long.MaxValue}
             AND (CASE WHEN {p.First} THEN HideA ELSE HideB END)=0 ORDER BY Id DESC LIMIT 51
             """, r => Decode(p, r));

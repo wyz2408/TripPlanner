@@ -102,6 +102,11 @@ public static class Sync
         var user = await db.Users.SingleOrDefaultAsync(u => u.Id == device.Owner);
         if (user == null || user.Disabled || !await db.Devices.AnyAsync(d => d.Id == device.Id)) return Results.Unauthorized();
         var doc = await db.Documents.FindAsync(user.Id, kind, key);
+        if (kind == "trip")
+        {
+            var active = await db.Database.SqlQuery<string>($"SELECT Id AS Value FROM Shares WHERE Owner={user.Id} AND Resource={key} AND Epoch IS NOT NULL").SingleOrDefaultAsync();
+            if (active != null) return Results.Json(new {error="shared_active",sharedId=active, revision=doc?.Revision},statusCode:423);
+        }
         if (doc?.Operation == operation) return Results.Ok(new { doc.Revision, user.Used });
         if ((doc?.Revision ?? 0) != baseRevision)
             return Results.Conflict(new { error = "revision_conflict", revision = doc?.Revision ?? 0 });

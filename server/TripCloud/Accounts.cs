@@ -55,7 +55,7 @@ public static class Accounts
     }
 
     private static async Task<IResult> Close(CloseAccount input, HttpContext context,
-        UserManager<Account> users, Store db)
+        UserManager<Account> users, Store db, Chat chat)
     {
         var device = context.CurrentDevice();
         var user = await users.FindByIdAsync(device.Owner);
@@ -67,6 +67,7 @@ public static class Accounts
         }
         await using var tx = await db.Database.BeginTransactionAsync();
         if (!await db.Devices.AnyAsync(x => x.Id == device.Id)) return Denied();
+        chat.CloseShares(device);
         if (!(await users.DeleteAsync(user)).Succeeded) return Results.Conflict();
         await tx.CommitAsync();
         return Results.NoContent();

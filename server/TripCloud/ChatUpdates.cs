@@ -37,7 +37,7 @@ internal sealed partial class Chat
             {
                 if (after > Cursor()) return Fail("cursor_reset", 409);
                 var events = Rows($"""
-                    SELECT Id,Kind,Peer,Pair,Message,Point,Stamp FROM ChatEvents
+                    SELECT Id,Kind,Peer,Pair,Message,Point,Stamp,SharedId,MembershipId,InviteId,ShareRevision FROM ChatEvents
                     WHERE Owner={Me} AND Id>{after} ORDER BY Id LIMIT 101
                     """, r => new
                 {
@@ -47,7 +47,8 @@ internal sealed partial class Chat
                     conversationId = Str(r, 3),
                     messageId = Num(r, 4),
                     readThrough = Num(r, 5),
-                    time = r.GetInt64(6)
+                    time = r.GetInt64(6),
+                    sharedId = Str(r,7), membershipId = Str(r,8), inviteId = Str(r,9), shareRevision = Num(r,10)
                 });
                 empty = events.Count == 0;
                 var items = events.Take(100).ToArray();

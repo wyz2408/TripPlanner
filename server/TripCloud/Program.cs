@@ -75,6 +75,7 @@ namespace TripCloud
             services.AddScoped<Chat>();
             services.AddSingleton(new Vault(key, folder));
             services.AddHostedService<ExpiryWorker>();
+            services.AddHostedService<ShareExpiry>();
             services.AddRateLimiter(o =>
             {
                 o.RejectionStatusCode = 429;
@@ -132,6 +133,13 @@ namespace TripCloud
                     context.Response.StatusCode = 400;
                     return;
                 }
+                await next();
+            });
+            app.Use(async (ctx,next) =>
+            {
+                if (ctx.Request.Path.StartsWithSegments("/v1/chat/shares") && ctx.Request.Path.Value!.EndsWith("/ops",StringComparison.OrdinalIgnoreCase)
+                    && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is {IsReadOnly:false} limit)
+                    limit.MaxRequestBodySize=10*1024*1024;
                 await next();
             });
             app.UseRateLimiter();
