@@ -6,7 +6,7 @@ namespace TripCloud;
 
 internal sealed partial class Chat
 {
-    internal record EditProfile(string? Nickname, string? Username, bool? AllowEmailSearch);
+    internal record EditProfile(string? Nickname, string? Username, bool? AllowEmailSearch, bool? ShareEmailWithFriends);
     internal record Lookup(string? Type, string? Value);
     internal record Scan(string? Content);
     internal record Invite(string? UserId, Guid ClientRequestId);
@@ -55,6 +55,7 @@ internal sealed partial class Chat
             p.Username,
             p.AvatarRevision,
             allowEmailSearch = Number($"SELECT 1 FROM ChatProfiles WHERE Owner={Me} AND NOT Searchable") == 0,
+            shareEmailWithFriends = Number($"SELECT ShareEmail FROM ChatProfiles WHERE Owner={Me}") != 0,
             usernameChangeAt = changed == 0 ? (long?)null : changed + Cooldown
         });
     }
@@ -83,7 +84,9 @@ internal sealed partial class Chat
         }
         if (input.AllowEmailSearch is bool enabled)
             Exec($"UPDATE ChatProfiles SET Searchable={enabled} WHERE Owner={Me}");
-        if (input.Nickname != null || input.Username != null) Event(Me, "profile", Me);
+        var sharingChanged = input.ShareEmailWithFriends is bool share &&
+            Exec($"UPDATE ChatProfiles SET ShareEmail={share} WHERE Owner={Me} AND ShareEmail<>{share}") > 0;
+        if (input.Nickname != null || input.Username != null || sharingChanged) Event(Me, "profile", Me);
         return MyProfile();
     }
 
@@ -232,10 +235,23 @@ internal sealed partial class Chat
         return Results.Ok(RequestDto(row with { State = state }));
     }
 
-    private IResult Friends() => Results.Ok(new { items = Rows($"""
-        SELECT CASE WHEN A={Me} THEN B ELSE A END FROM ChatPairs
-        WHERE (A={Me} OR B={Me}) AND Friendship IS NOT NULL ORDER BY Id
-        """, r => r.GetString(0)).Select(Profile).ToArray() });
+    // Email is projected only here. Search, QR, request, conversation and share DTOs
+    // must keep using PublicProfile without an email property.
+    private IResult Friends()
+    {
+        var friends = Rows($"""
+            SELECT u.Id,CASE WHEN p.ShareEmail=1 AND NOT u.Disabled THEN u.Email END
+            FROM ChatPairs c JOIN AspNetUsers u ON u.Id=CASE WHEN c.A={Me} THEN c.B ELSE c.A END
+            LEFT JOIN ChatProfiles p ON p.Owner=u.Id
+            WHERE (c.A={Me} OR c.B={Me}) AND c.Friendship IS NOT NULL ORDER BY c.Id
+            """, r => (Id: r.GetString(0), Email: Str(r,1)));
+        return Results.Ok(new { items = friends.Select(f =>
+        {
+            var p = Profile(f.Id);
+            return new { p.UserId, p.Nickname, p.Username, p.AvatarRevision, p.Relationship,
+                p.RequestId, p.ConversationId, p.FriendshipId, f.Email };
+        }).ToArray() });
+    }
 
     private IResult Remove(string friendshipId)
     {

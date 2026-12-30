@@ -6,9 +6,16 @@ internal sealed partial class Chat
     private IResult Summary()
     {
         long unread = Number($"""
-            SELECT count(*) FROM ChatPairs p JOIN ChatMessages m ON p.Id=m.Pair
-            WHERE (p.A={Me} OR p.B={Me}) AND m.Sender!={Me} AND m.Recalled IS NULL
-            AND CASE WHEN p.A={Me} THEN m.Id>p.ReadA AND NOT m.HideA ELSE m.Id>p.ReadB AND NOT m.HideB END
+            SELECT sum(max(coalesce(v.MarkedUnread,0), (
+                SELECT count(*) FROM ChatMessages m
+                WHERE m.Pair=p.Id AND m.Id>max(coalesce(v.ClearedThrough,0),CASE WHEN p.A={Me} THEN p.ReadA ELSE p.ReadB END)
+                AND m.Sender!={Me} AND m.Recalled IS NULL
+                AND NOT CASE WHEN p.A={Me} THEN m.HideA ELSE m.HideB END)))
+            FROM ChatPairs p LEFT JOIN ChatViews v ON v.Pair=p.Id AND v.Owner={Me}
+            WHERE (p.A={Me} OR p.B={Me}) AND
+                (coalesce(v.MarkedUnread,0)=0 OR (p.Friendship IS NOT NULL AND v.ClearedThrough IS NULL)
+                 OR EXISTS (SELECT 1 FROM ChatMessages m WHERE m.Pair=p.Id AND m.Id>coalesce(v.ClearedThrough,0)
+                    AND NOT CASE WHEN p.A={Me} THEN m.HideA ELSE m.HideB END))
             """);
         var used = Used();
         var reserved = Reserved();
@@ -35,10 +42,12 @@ internal sealed partial class Chat
             var empty = false;
             var reply = Run(false, () =>
             {
-                if (after > Cursor()) return Fail("cursor_reset", 409);
+                var cursor = Cursor();
+                if (after > cursor) return Fail("cursor_reset", 409);
                 var events = Rows($"""
                     SELECT Id,Kind,Peer,Pair,Message,Point,Stamp,SharedId,MembershipId,InviteId,ShareRevision FROM ChatEvents
-                    WHERE Owner={Me} AND Id>{after} ORDER BY Id LIMIT 101
+                    WHERE Owner={Me} AND Id>{after} AND (ExceptDevice IS NULL OR ExceptDevice<>{device.Id})
+                    ORDER BY Id LIMIT 101
                     """, r => new
                 {
                     id = r.GetInt64(0),
@@ -52,7 +61,7 @@ internal sealed partial class Chat
                 });
                 empty = events.Count == 0;
                 var items = events.Take(100).ToArray();
-                return Results.Ok(new { items, next = items.LastOrDefault()?.id ?? after, hasMore = events.Count > 100 });
+                return Results.Ok(new { items, next = events.Count > 100 ? items[^1].id : cursor, hasMore = events.Count > 100 });
             });
             var remaining = wait * 1000 - started.ElapsedMilliseconds;
             if (!empty || remaining <= 0) return reply;

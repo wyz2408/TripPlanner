@@ -18,23 +18,26 @@ internal sealed partial class Chat
     private Pair? Member(string id) => Rows($"""
         SELECT Id,A,B,Friendship,ReadA,ReadB FROM ChatPairs WHERE Id={id} AND (A={Me} OR B={Me})
         """, ReadPair).SingleOrDefault();
-    private long Unread(Pair p) => Number($"""
-        SELECT count(*) FROM ChatMessages WHERE Pair={p.Id} AND Sender!={Me} AND Id>{p.Mine}
+    private long Unread(Pair p, ViewState view) => Math.Max(view.MarkedUnread ? 1L : 0L, Number($"""
+        SELECT count(*) FROM ChatMessages WHERE Pair={p.Id} AND Sender!={Me} AND Id>{Math.Max(p.Mine, view.ClearedThrough ?? 0)}
         AND Recalled IS NULL AND (CASE WHEN {p.First} THEN HideA ELSE HideB END)=0
-        """);
+        """));
     private object Thread(Pair p)
     {
-        var last = Number($"""
-            SELECT Id FROM ChatMessages WHERE Pair={p.Id} AND (CASE WHEN {p.First} THEN HideA ELSE HideB END)=0
-            ORDER BY Id DESC LIMIT 1
-            """);
+        var view = ViewOf(p);
+        var last = Latest(p, view);
+        var inRecents = InRecents(p, view, last);
+        var markedUnread = inRecents && view.MarkedUnread;
         return new
         {
             conversationId = p.Id,
             person = Profile(p.Peer),
             readThrough = p.Mine,
             peerReadThrough = p.Theirs,
-            unread = Unread(p),
+            markedUnread,
+            clearedThrough = view.ClearedThrough ?? 0,
+            inRecents,
+            unread = inRecents ? Unread(p, view) : 0,
             last = last == 0 ? null : Message(p, last)
         };
     }
@@ -52,11 +55,13 @@ internal sealed partial class Chat
         }
         var rows = Rows($"""
             WITH visible AS (
-                SELECT p.*,coalesce((SELECT m.Id FROM ChatMessages m WHERE m.Pair=p.Id
+                SELECT p.*,v.ClearedThrough,coalesce((SELECT m.Id FROM ChatMessages m WHERE m.Pair=p.Id AND m.Id>coalesce(v.ClearedThrough,0)
                 AND (CASE WHEN p.A={Me} THEN m.HideA ELSE m.HideB END)=0 ORDER BY m.Id DESC LIMIT 1),0) AS Latest
-                FROM ChatPairs p WHERE p.A={Me} OR p.B={Me})
+                FROM ChatPairs p LEFT JOIN ChatViews v ON v.Pair=p.Id AND v.Owner={Me}
+                WHERE p.A={Me} OR p.B={Me})
             SELECT Id,A,B,Friendship,ReadA,ReadB,Latest FROM visible
-            WHERE (Latest<{last} OR (Latest={last} AND Id>{key})) AND (Friendship IS NOT NULL OR Latest>0)
+            WHERE (Latest<{last} OR (Latest={last} AND Id>{key}))
+                AND ((Friendship IS NOT NULL AND ClearedThrough IS NULL) OR Latest>0)
             ORDER BY Latest DESC, Id LIMIT 31
             """, r => (Pair: ReadPair(r), Last: r.GetInt64(6)));
         return Results.Ok(new
@@ -91,21 +96,23 @@ internal sealed partial class Chat
     {
         if (before <= 0) return Fail("invalid_cursor");
         if (Member(id) is not Pair p) return Missing();
+        var clearedThrough = ViewOf(p).ClearedThrough ?? 0;
         var page = Rows($"""
             SELECT Sender,Client,Kind,Body,File,Sent,Recalled,0,Id,(SELECT Id FROM ShareInvites WHERE Message=ChatMessages.Id) FROM ChatMessages
-            WHERE Pair={id} AND Id<{before ?? long.MaxValue}
+            WHERE Pair={id} AND Id>{clearedThrough} AND Id<{before ?? long.MaxValue}
             AND (CASE WHEN {p.First} THEN HideA ELSE HideB END)=0 ORDER BY Id DESC LIMIT 51
             """, r => Decode(p, r));
         return Results.Ok(new
         {
             items = page.Take(50).ToArray(),
             next = page.Count > 50 ? (long?)page[49].MessageId : null,
+            clearedThrough,
             readThrough = p.Mine,
             peerReadThrough = p.Theirs
         });
     }
     private IResult GetMessage(string id, long mid) =>
-        Member(id) is Pair p && Message(p, mid) is MessageDto m ? Results.Ok(m) : Missing();
+        Member(id) is Pair p && mid > (ViewOf(p).ClearedThrough ?? 0) && Message(p, mid) is MessageDto m ? Results.Ok(m) : Missing();
 
     internal long Capacity => Math.Max(0, config.GetValue("Cloud:ChatBytes", 134217728L));
     private long Used() => Number($"SELECT sum(Bytes) FROM ChatMessages WHERE Sender={Me}");
@@ -122,7 +129,7 @@ internal sealed partial class Chat
         if (input.ClientMessageId == Guid.Empty) return Fail("invalid_message_id");
         var client = input.ClientMessageId.ToString("D");
         var previous = Number($"SELECT Id FROM ChatMessages WHERE Pair={id} AND Sender={Me} AND Client={client}");
-        if (previous > 0) return Results.Ok(Message(p, previous));
+        if (previous > 0) return GetMessage(id, previous);
         if (p.Friendship == null || p.Friendship != input.FriendshipId || !Exists(p.Peer)) return Fail("friendship_required", 403);
         byte[]? body = null;
         long bytes;
@@ -156,7 +163,13 @@ internal sealed partial class Chat
     private IResult MarkRead(string id, long mid)
     {
         if (Member(id) is not Pair p) return Missing();
-        if (mid <= 0 || Number($"SELECT 1 FROM ChatMessages WHERE Pair={id} AND Id={mid}") == 0) return Fail("invalid_read_point");
+        var view = ViewOf(p);
+        if (mid <= (view.ClearedThrough ?? 0) || Number($"SELECT 1 FROM ChatMessages WHERE Pair={id} AND Id={mid}") == 0) return Fail("invalid_read_point");
+        if (view.MarkedUnread)
+        {
+            view = view with { MarkedUnread = false };
+            SetView(p, view);
+        }
         if (mid > p.Mine)
         {
             Exec(p.First ? (FormattableString)$"UPDATE ChatPairs SET ReadA={mid} WHERE Id={id}" : $"UPDATE ChatPairs SET ReadB={mid} WHERE Id={id}");
@@ -164,12 +177,12 @@ internal sealed partial class Chat
             if (Exists(p.Peer)) Event(p.Peer, "peerRead", Me, id, point: mid);
             p = p with { Mine = mid };
         }
-        return Results.Ok(new { readThrough = p.Mine, unread = Unread(p) });
+        return Results.Ok(new { readThrough = p.Mine, unread = Unread(p, view), markedUnread = false });
     }
 
     private IResult RemoveMessage(string id, long mid, bool recall)
     {
-        if (Member(id) is not Pair p || Message(p, mid) is not MessageDto m) return Missing();
+        if (Member(id) is not Pair p || mid <= (ViewOf(p).ClearedThrough ?? 0) || Message(p, mid) is not MessageDto m) return Missing();
         if (recall)
         {
             if (m.SenderId != Me) return Fail("sender_only", 403);

@@ -31,6 +31,11 @@ internal static class ChatSchema
                 Id TEXT PRIMARY KEY, A TEXT NOT NULL, B TEXT NOT NULL, Friendship TEXT,
                 ReadA INTEGER NOT NULL DEFAULT 0, ReadB INTEGER NOT NULL DEFAULT 0, UNIQUE(A,B));
             CREATE INDEX IF NOT EXISTS ChatPairB ON ChatPairs(B);
+            CREATE TABLE IF NOT EXISTS ChatViews(
+                Owner TEXT NOT NULL REFERENCES AspNetUsers(Id) ON DELETE CASCADE,
+                Pair TEXT NOT NULL REFERENCES ChatPairs(Id) ON DELETE CASCADE,
+                ClearedThrough INTEGER, MarkedUnread INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(Owner,Pair));
             CREATE TABLE IF NOT EXISTS ChatFiles(
                 Id TEXT PRIMARY KEY, Owner TEXT REFERENCES AspNetUsers(Id) ON DELETE CASCADE,
                 Bytes INTEGER NOT NULL, Width INTEGER NOT NULL, Height INTEGER NOT NULL,
@@ -79,6 +84,10 @@ internal static class ChatSchema
                     FROM ChatPairs WHERE Friendship IS NOT NULL AND NEW.Owner IN (A,B);
             END;
             """);
+        if (!db.Database.SqlQueryRaw<string>("SELECT name AS Value FROM pragma_table_info('ChatProfiles')").Contains("ShareEmail"))
+            db.Database.ExecuteSqlRaw("ALTER TABLE ChatProfiles ADD COLUMN ShareEmail INTEGER NOT NULL DEFAULT 0");
+        if (!db.Database.SqlQueryRaw<string>("SELECT name AS Value FROM pragma_table_info('ChatEvents')").Contains("ExceptDevice"))
+            db.Database.ExecuteSqlRaw("ALTER TABLE ChatEvents ADD COLUMN ExceptDevice TEXT");
         tx.Commit();
     }
 }

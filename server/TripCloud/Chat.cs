@@ -129,6 +129,8 @@ internal sealed partial class Chat(Store db, Vault vault, TimeProvider clock, IC
         g.MapGet("/conversations", (Chat c, string? cursor) => c.Run(false, () => c.Conversations(cursor)));
         g.MapGet("/conversations/{id}", (Chat c, string id) => c.Run(false, () => c.Conversation(id)));
         var threads = g.MapGroup("/conversations/{id}");
+        threads.MapPost("/clear", (Chat c, string id, ClearTo input) => c.Run(true, () => c.ClearThread(id, input.ThroughMessageId)));
+        threads.MapPost("/mark-unread", (Chat c, string id, Mark input) => c.Run(true, () => c.MarkThread(id, input.Unread)));
         threads.MapGet("/messages", (Chat c, string id, long? before) => c.Run(false, () => c.History(id, before)));
         threads.MapPost("/messages", (Chat c, string id, Outgoing input) => c.Run(true, () => c.Send(id, input)));
         threads.MapGet("/messages/{mid:long}", (Chat c, string id, long mid) => c.Run(false, () => c.GetMessage(id, mid)));
