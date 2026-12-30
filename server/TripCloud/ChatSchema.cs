@@ -13,6 +13,7 @@ internal static class ChatSchema
                 Owner TEXT PRIMARY KEY REFERENCES AspNetUsers(Id) ON DELETE CASCADE,
                 Nick TEXT NOT NULL DEFAULT '旅行者', Handle TEXT UNIQUE, Changed INTEGER,
                 Searchable INTEGER NOT NULL DEFAULT 1, Code TEXT UNIQUE);
+            CREATE INDEX IF NOT EXISTS ChatNickname ON ChatProfiles(Nick COLLATE NOCASE, Owner);
             CREATE TABLE IF NOT EXISTS ChatGrants(
                 Viewer TEXT REFERENCES AspNetUsers(Id) ON DELETE CASCADE,
                 Peer TEXT REFERENCES AspNetUsers(Id) ON DELETE CASCADE, Until INTEGER NOT NULL,

@@ -22,6 +22,11 @@ internal sealed partial class Chat
         return value.StartsWith('@') ? value[1..] : value;
     }
     private static bool ValidHandle(string handle) => Regex.IsMatch(handle, @"\A[a-z0-9_]{3,24}\z");
+    private static string? NormalizeNickname(string? input)
+    {
+        var nick = (input ?? "").Trim().Normalize(NormalizationForm.FormC);
+        return nick.EnumerateRunes().Count() is >= 1 and <= 32 && !nick.Any(char.IsControl) ? nick : null;
+    }
     private bool Exists(string id) => Number($"SELECT 1 FROM AspNetUsers WHERE Id={id} AND Disabled=0") == 1;
     private void EnsureProfile() => Exec($"INSERT OR IGNORE INTO ChatProfiles(Owner) VALUES({Me})");
 
@@ -59,8 +64,8 @@ internal sealed partial class Chat
         EnsureProfile();
         if (input.Nickname != null)
         {
-            var nick = input.Nickname.Trim().Normalize();
-            if (nick.EnumerateRunes().Count() is < 1 or > 32 || nick.Any(char.IsControl)) return Fail("invalid_nickname");
+            var nick = NormalizeNickname(input.Nickname);
+            if (nick == null) return Fail("invalid_nickname");
             Exec($"UPDATE ChatProfiles SET Nick={nick} WHERE Owner={Me}");
         }
         if (input.Username != null)
@@ -84,6 +89,7 @@ internal sealed partial class Chat
 
     private IResult Search(Lookup input)
     {
+        if (input.Type == "nickname") return FindNickname(input.Value);
         var value = input.Value ?? "";
         string? id;
         if (input.Type == "email")
@@ -104,12 +110,38 @@ internal sealed partial class Chat
         return Discover(id);
     }
 
+    private IResult FindNickname(string? value)
+    {
+        var nick = NormalizeNickname(value);
+        if (nick == null || nick.IndexOfAny(['*', '?', '%', '_', '[', ']']) >= 0)
+            return Fail("invalid_nickname");
+
+        // A profile is created lazily. Include accounts with only the public default
+        // name for that one exact query, without slowing down other name lookups.
+        FormattableString query = nick == "旅行者" ? (FormattableString)$"""
+            SELECT u.Id FROM AspNetUsers u LEFT JOIN ChatProfiles p ON p.Owner=u.Id
+            WHERE u.Disabled=0 AND (p.Owner IS NULL OR p.Nick={nick})
+            ORDER BY u.Id LIMIT 10
+            """ : $"""
+            SELECT p.Owner FROM ChatProfiles p JOIN AspNetUsers u ON u.Id=p.Owner
+            WHERE p.Nick={nick} COLLATE NOCASE AND u.Disabled=0
+            ORDER BY p.Owner LIMIT 10
+            """;
+        var ids = Rows(query, r => r.GetString(0));
+        return Results.Ok(new { items = ids.Select(GrantAndRead).ToArray() });
+    }
+
+    private PublicProfile GrantAndRead(string id)
+    {
+        if (id != Me)
+            Exec($"INSERT OR REPLACE INTO ChatGrants(Viewer,Peer,Until) VALUES({Me},{id},{Now + 900})");
+        return Profile(id);
+    }
+
     private IResult Discover(string? id)
     {
         if (id == null || !Exists(id)) return Missing();
-        if (id != Me)
-            Exec($"INSERT OR REPLACE INTO ChatGrants(Viewer,Peer,Until) VALUES({Me},{id},{Now + 900})");
-        return Results.Ok(Profile(id));
+        return Results.Ok(GrantAndRead(id));
     }
 
     private IResult Qr(bool reset)
