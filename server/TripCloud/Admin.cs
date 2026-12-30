@@ -69,10 +69,10 @@ public sealed class Admin
         app.MapPost("/admin/login", access.Login).RequireRateLimiting("auth");
         app.MapPost("/admin/api/password", access.ChangePassword).RequireRateLimiting("auth");
         app.MapPost("/admin/api/logout", access.Logout);
-        app.MapGet("/admin/api/users", async (Store db, TimeProvider clock) =>
+        app.MapGet("/admin/api/users", async (Store db, TimeProvider clock, Chat chat, CancellationToken token) =>
         {
             var now = clock.GetUtcNow().ToUnixTimeSeconds();
-            var users = await db.Users.AsNoTracking().OrderBy(u => u.Email).Select(u => new
+            var accounts = await db.Users.AsNoTracking().OrderBy(u => u.Email).Select(u => new
             {
                 u.Id, u.Email, u.Disabled, u.Capacity, u.Used,
                 devices = db.Devices.Count(d => d.Owner == u.Id && d.Expires > now),
@@ -81,10 +81,17 @@ public sealed class Admin
                 recycled = db.Documents.Count(d => d.Owner == u.Id && d.Kind == "trip" && d.Length > 0 && d.Expires > now),
                 tripBytes = db.Documents.Where(d => d.Owner == u.Id && d.Kind == "trip" && d.Expires == null).Sum(d => d.Length),
                 recycleBytes = db.Documents.Where(d => d.Owner == u.Id && d.Kind == "trip" && d.Expires != null).Sum(d => d.Length)
-            }).ToListAsync();
+            }).ToListAsync(token);
+            var stats = await ChatUsage.Read(db, now, token);
+            var users = accounts.Select(u => new
+            {
+                u.Id, u.Email, u.Disabled, u.Capacity, u.Used, u.devices, u.lastSeen,
+                u.trips, u.recycled, u.tripBytes, u.recycleBytes,
+                chat = stats.GetValueOrDefault(u.Id) ?? new ChatUsage()
+            });
             var disk = new DriveInfo(Path.GetPathRoot(db.Database.GetDbConnection().DataSource)!);
             var registration = !await db.Registration.AnyAsync(row => !row.Open);
-            return Results.Ok(new { users, registration, diskSize = disk.TotalSize, free = disk.AvailableFreeSpace, memory = Environment.WorkingSet });
+            return Results.Ok(new { users, chatCapacity = chat.Capacity, registration, diskSize = disk.TotalSize, free = disk.AvailableFreeSpace, memory = Environment.WorkingSet });
         });
         app.MapPost("/admin/api/registration", async (RegistrationPolicy input, Store db) =>
         {

@@ -19,6 +19,7 @@
  <symbol id="device" viewBox="0 0 24 24"><path d="M10 16H4q-2 0-2-2V6q0-2 2-2h13q2 0 2 2v1M8 16v4m-3 0h6"/><rect x="14" y="10" width="8" height="12" rx="1.6"/><path d="M17 19h2"/></symbol>
  <symbol id="bin" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
  <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+ <symbol id="bubble" viewBox="0 0 24 24"><path d="M7 4h10a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5h-7l-6 3 1-4a5 5 0 0 1-3-4V9a5 5 0 0 1 5-5Z"/><path d="M7 10h10M7 14h6"/></symbol>
  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
 </svg>
@@ -55,7 +56,7 @@
    </dl>
    <div class="columns">
     <section class="surface">
-     <h2>用户存储分布</h2>
+     <h2><svg aria-hidden="true"><use href="#map"/></svg>行程与账户存储</h2>
      <div class="composition">
       <div class="chart">
        <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="51"/><g id="segments"></g></svg>
@@ -68,29 +69,54 @@
       </dl>
      </div>
     </section>
-    <section class="surface resources">
-     <h2>服务器资源</h2>
+    <section class="surface chat">
+     <div class="row"><h2><svg aria-hidden="true"><use href="#bubble"/></svg>聊天存储</h2><p id="chatUsed"></p></div>
+     <div class="composition">
+      <div class="chart">
+       <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="51"/><g id="chatSegments"></g></svg>
+       <div><span>含预占</span><strong id="chatBytes"></strong></div>
+      </div>
+      <dl class="parts">
+       <div><dt>文字消息</dt><dd id="textSize"></dd></div>
+       <div><dt>图片及缩略图</dt><dd id="imageSize"></dd></div>
+       <div><dt>待发送预占</dt><dd id="pendingSize"></dd></div>
+      </dl>
+     </div>
+    </section>
+   </div>
+   <section class="surface community">
+    <div class="row"><h2>聊天与共享</h2><button id="openChat">查看占用用户<svg aria-hidden="true"><use href="#chevron"/></svg></button></div>
+    <dl class="metrics">
+     <div><dt>保留消息</dt><dd id="messageCount"></dd><small id="messageTypes"></small></div>
+     <div><dt>好友关系</dt><dd id="friendCount"></dd><small id="pendingRequests"></small></div>
+     <div><dt>正在共享的行程</dt><dd id="sharedCount"></dd><small>按原件计数</small></div>
+     <div><dt>聊天空间预警</dt><dd id="chatWarnings"></dd><small id="chatLimit"></small></div>
+    </dl>
+   </section>
+   <section class="surface resources">
+    <div>
      <div class="row">磁盘用量<strong id="disk"></strong></div>
      <progress id="usage" aria-label="磁盘用量"></progress>
      <p id="free"></p>
-     <div class="row">服务进程内存<strong id="memory"></strong></div>
-    </section>
-   </div>
+    </div>
+    <div class="row">服务进程内存<strong id="memory"></strong></div>
+   </section>
    <h2>账户管理</h2>
    <div class="surface policies">
     <div class="row"><strong>新用户注册</strong><span id="policy"></span><button id="reg"></button></div>
     <button id="openUsers"><strong>用户状态</strong><span id="enabled"></span><svg><use href="#chevron"/></svg></button>
-    <button id="openFull"><strong>已用满配额</strong><span id="full"></span><svg><use href="#chevron"/></svg></button>
+    <button id="openFull"><strong>行程配额已满</strong><span id="full"></span><svg><use href="#chevron"/></svg></button>
+    <button id="openWarning"><strong>聊天空间已用 ≥ 80%</strong><span id="warningCount"></span><svg><use href="#chevron"/></svg></button>
    </div>
   </section>
   <section id="directory" hidden aria-label="用户管理">
    <div class="row filters">
     <label class="search"><svg><use href="#search"/></svg><input type="search" placeholder="搜索邮箱" aria-label="搜索邮箱" id="filter"></label>
-    <select id="state" aria-label="筛选用户"><option value="">全部用户</option><option value="active">正常</option><option value="disabled">已停用</option><option value="full">已用满配额</option></select>
+    <select id="state" aria-label="筛选用户"><option value="">全部用户</option><option value="active">正常</option><option value="disabled">已停用</option><option value="full">行程配额已满</option><option value="chat">有聊天占用</option><option value="warning">聊天空间预警</option><option value="sharing">正在共享</option></select>
     <span id="count" role="status"></span>
    </div>
    <div class="surface directory">
-    <div class="line labels"><span>用户邮箱</span><span>状态</span><span>行程</span><span>设备</span><span>用量 / 配额</span></div>
+    <div class="line labels"><span>用户邮箱</span><span>状态</span><span>行程</span><span>设备</span><span>行程用量 / 配额</span><span>聊天占用 / 配额</span></div>
     <div id="list"></div><p id="empty">暂无注册用户</p>
    </div>
   </section>
@@ -99,9 +125,12 @@
 <dialog id="detail" aria-labelledby="email">
  <button class="close" aria-label="关闭"><svg><use href="#close"/></svg></button>
  <h2 id="email"></h2><p id="condition"></p>
- <dl id="facts"></dl>
+ <div class="details">
+  <section><h3>行程与账户</h3><dl id="facts"></dl></section>
+  <section><h3>聊天与共享</h3><dl id="chatFacts"></dl></section>
+ </div>
  <p class="error" role="alert"></p>
- <button id="quota">调整配额</button>
+ <button id="quota">调整行程配额</button>
  <button id="revoke">退出所有设备</button>
  <button id="toggle"></button>
 </dialog>

@@ -2,7 +2,7 @@
 const $ = selector => document.querySelector(selector);
 const text = (selector, value) => { $(selector).textContent = value; };
 const login = $('#login'), editor = $('#editor'), detail = $('#detail'), action = $('#action');
-let token = '', users = [], registration, selected, operation, toastTimer, expiry;
+let token = '', users = [], chatCapacity = 0, registration, selected, operation, toastTimer, expiry;
 let keyboard = false;
 function modality(value) {
   keyboard = value;
@@ -50,6 +50,7 @@ function session(active) {
   $('#filter').value = $('#state').value = '';
   $('#list').replaceChildren();
   $('#facts').replaceChildren();
+  $('#chatFacts').replaceChildren();
   text('#email', '');
   text('#description', '');
   text('#login .error', '');
@@ -84,15 +85,17 @@ function size(n) {
 }
 const full = u => u.used >= u.capacity;
 const sum = key => users.reduce((n, u) => n + u[key], 0);
-function composition() {
-  const total = sum('used'), trips = sum('tripBytes'), recycled = sum('recycleBytes');
-  text('#bytes',size(total));
-  const segments = $('#segments');
+const chatSum = key => users.reduce((n,u) => n + u.chat[key], 0);
+const occupied = u => u.chat.textBytes + u.chat.imageBytes + u.chat.reserved;
+const warning = u => occupied(u) >= chatCapacity * .8;
+const number = n => n.toLocaleString('zh-CN');
+function composition(selector, parts) {
+  const total = parts.reduce((n, part) => n + part[2], 0);
+  const segments = $(selector);
+  segments.closest('.chart').querySelector('strong').textContent = size(total);
   segments.replaceChildren();
   let offset = 0;
-  for (const [id, color, amount] of [
-    ['activeSize','trip',trips], ['binSize','bin',recycled], ['otherSize','other',Math.max(0,total-trips-recycled)]
-  ]) {
+  for (const [id, color, amount] of parts) {
     text('#'+id,size(amount));
     if (!amount || !total) continue;
     const ratio = 100 * amount / total;
@@ -108,7 +111,26 @@ function render(data) {
   registration = data.registration;
   text('#total',users.length);
   for (const key of ['trips','recycled','devices']) text('#'+key,sum(key));
-  composition();
+  chatCapacity = data.chatCapacity;
+  const trips = sum('tripBytes'), recycled = sum('recycleBytes');
+  composition('#segments', [
+    ['activeSize','trip',trips], ['binSize','bin',recycled], ['otherSize','other',Math.max(0,sum('used')-trips-recycled)]
+  ]);
+  const textBytes = chatSum('textBytes'), imageBytes = chatSum('imageBytes');
+  text('#chatUsed','已用 '+size(textBytes + imageBytes));
+  composition('#chatSegments', [
+    ['textSize','textMsg',textBytes], ['imageSize','imageMsg',imageBytes], ['pendingSize','staged',chatSum('reserved')]
+  ]);
+  const texts = chatSum('texts'), images = chatSum('images'), alerts = users.filter(warning).length;
+  text('#messageCount',number(texts+images));
+  text('#messageTypes','文字 '+number(texts)+' · 图片 '+number(images));
+  text('#friendCount',number(chatSum('friends') / 2));
+  text('#pendingRequests',number(chatSum('requests'))+' 条待处理申请');
+  text('#sharedCount',number(chatSum('hosting')));
+  text('#chatLimit','每人 '+size(chatCapacity)+' · 80% 预警');
+  text('#chatWarnings',number(alerts)+' 人');
+  $('#chatWarnings').classList.toggle('danger',alerts>0);
+  text('#warningCount',number(alerts)+' 人');
   const used = data.diskSize - data.free;
   text('#disk',size(used)+' / '+size(data.diskSize));
   $('#usage').max = data.diskSize;
@@ -146,12 +168,25 @@ function node(tag, value) {
   el.textContent = value;
   return el;
 }
+function usageCell(label, used, capacity, alert) {
+  const cell = node('span',size(used)+' / '+size(capacity));
+  cell.prepend(node('small',label+' '));
+  const bar = document.createElement('progress');
+  bar.setAttribute('aria-hidden','true');
+  bar.max = Math.max(1,capacity);
+  bar.value = Math.min(used,bar.max);
+  if (alert) cell.className = 'danger';
+  cell.append(bar);
+  return cell;
+}
 function list() {
   const query = $('#filter').value.trim().toLowerCase(), state = $('#state').value;
   const rows = document.createDocumentFragment();
   for (const u of users) {
     if (!u.email.toLowerCase().includes(query) || (state === 'full' && !full(u)) ||
-        (state === 'active' && u.disabled) || (state === 'disabled' && !u.disabled)) continue;
+        (state === 'active' && u.disabled) || (state === 'disabled' && !u.disabled) ||
+        (state === 'warning' && !warning(u)) || (state === 'chat' && !occupied(u)) ||
+        (state === 'sharing' && !u.chat.hosting && !u.chat.joined)) continue;
     const row = document.createElement('button');
     row.className = 'line';
     row.setAttribute('aria-haspopup','dialog');
@@ -163,14 +198,8 @@ function list() {
       cell.prepend(node('small',name+' '));
       row.append(cell);
     }
-    const amount = node('span',size(u.used)+' / '+size(u.capacity));
-    const bar = document.createElement('progress');
-    bar.setAttribute('aria-hidden','true');
-    bar.max = Math.max(1,u.capacity);
-    bar.value = full(u) ? bar.max : u.used;
-    if (full(u)) amount.className = 'danger';
-    amount.append(bar);
-    row.append(amount,$('#openUsers svg').cloneNode(true));
+    row.append(usageCell('行程用量',u.used,u.capacity,full(u)),
+      usageCell('聊天占用',occupied(u),chatCapacity,warning(u)),$('#openUsers svg').cloneNode(true));
     row.onclick = () => { describe(u); show(detail); };
     rows.append(row);
   }
@@ -180,27 +209,39 @@ function list() {
   text('#empty',query || state ? '没有符合条件的用户' : '暂无注册用户');
   $('#list').replaceChildren(rows);
 }
+function facts(selector, rows) {
+  $(selector).replaceChildren(...rows.map(([name,value]) => {
+    const line = document.createElement('div');
+    line.append(node('dt',name),node('dd',value));
+    return line;
+  }));
+}
 function describe(u) {
   selected = u;
   text('#email',u.email);
   text('#detail .error','');
-  text('#condition', (u.disabled ? '已停用' : '正常') + (full(u) ? ' · 已用满配额' : ''));
+  text('#condition', (u.disabled ? '已停用' : '正常') + (full(u) ? ' · 行程配额已满' : '') +
+    (warning(u) ? ' · 聊天空间预警' : ''));
   text('#toggle',u.disabled ? '启用账户' : '停用账户');
   $('#toggle').classList.toggle('danger',!u.disabled);
   $('#revoke').hidden = !u.devices;
-  $('#facts').replaceChildren();
-  for (const [name,value] of [
+  facts('#facts', [
     ['存储用量 / 配额',size(u.used)+' / '+size(u.capacity)],
     ['云端行程',u.trips+' 份 · '+size(u.tripBytes)],
     ['回收站',u.recycled+' 份 · '+size(u.recycleBytes)],
     ['头像与设置',size(Math.max(0,u.used-u.tripBytes-u.recycleBytes))],
     ['已登录设备',u.devices+' 台'],
     ['最近设备活动',u.lastSeen ? new Date(u.lastSeen*1000).toLocaleString('zh-CN',{hour12:false}) : '暂无记录']
-  ]) {
-    const line = document.createElement('div');
-    line.append(node('dt',name),node('dd',value));
-    $('#facts').append(line);
-  }
+  ]);
+  const c = u.chat;
+  facts('#chatFacts', [
+    ['含预占 / 配额',size(occupied(u))+' / '+size(chatCapacity)],
+    ['已发文字',number(c.texts)+' 条 · '+size(c.textBytes)],
+    ['图片及缩略图',number(c.images)+' 张 · '+size(c.imageBytes)],
+    ['待发送预占',number(c.pendingImages)+' 张 · '+size(c.reserved)],
+    ['好友 / 待处理申请',number(c.friends)+' / '+number(c.requests)],
+    ['共享行程','发起 '+number(c.hosting)+' · 加入 '+number(c.joined)]
+  ]);
 }
 function promptFor(kind, title, description, apply, destructive=false) {
   operation = kind;
@@ -280,7 +321,7 @@ editor.onsubmit = async e => {
 $('#change').onclick = () => promptFor('password','更改管理员密码','保存后，所有管理员会话都需重新登录。','保存密码');
 $('#reg').onclick = () => promptFor('registration',registration ? '暂停新用户注册？' : '开放新用户注册？',
   registration ? '现有用户仍可登录和同步行程。' : '所有人都可以注册新账户。',$('#reg').textContent,registration);
-$('#quota').onclick = () => promptFor('quota','调整存储配额',selected.email+' · 已用 '+size(selected.used)+'。超出配额时将限制新增数据。','保存');
+$('#quota').onclick = () => promptFor('quota','调整行程配额',selected.email+' · 已用 '+size(selected.used)+'。包含头像与设置，聊天配额独立计算。','保存');
 $('#revoke').onclick = () => promptFor('revoke','退出所有设备？',selected.email+' 的所有设备都需重新登录。','退出所有设备',true);
 $('#toggle').onclick = () => selected.disabled
   ? promptFor('enable','启用账户？',selected.email+' 将可重新登录。','启用')
@@ -289,6 +330,8 @@ $('#overview').onclick = () => page(false);
 $('#accounts').onclick = () => page(true,'');
 $('#openUsers').onclick = $('#accounts').onclick;
 $('#openFull').onclick = () => page(true,'full');
+$('#openChat').onclick = () => page(true,'chat');
+$('#openWarning').onclick = () => page(true,'warning');
 $('#filter').oninput = $('#state').onchange = list;
 $('#reload').onclick = refresh;
 $('#logout').onclick = async () => {

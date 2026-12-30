@@ -107,7 +107,7 @@ internal sealed partial class Chat
     private IResult GetMessage(string id, long mid) =>
         Member(id) is Pair p && Message(p, mid) is MessageDto m ? Results.Ok(m) : Missing();
 
-    private long Capacity => Math.Max(0, config.GetValue("Cloud:ChatBytes", 134217728L));
+    internal long Capacity => Math.Max(0, config.GetValue("Cloud:ChatBytes", 134217728L));
     private long Used() => Number($"SELECT sum(Bytes) FROM ChatMessages WHERE Sender={Me}");
     private long Reserved() => Number($"SELECT sum(Bytes) FROM ChatFiles WHERE Owner={Me} AND Expires>{Now}");
     private IResult? CheckSpace(int bytes)
