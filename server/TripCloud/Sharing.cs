@@ -56,13 +56,14 @@ internal sealed partial class Chat
         """, r => new Document { Owner = s.Owner, Kind = "trip", Key = s.Resource, Revision = r.GetInt64(0), Payload = (byte[])r[1], Length = r.GetInt64(2) }).SingleOrDefault();
 
     // Identity and sync share the same account-wide revision and the owner's byte counter.
-    private long Publish(Document doc, byte[] bytes)
+    private long Publish(Document doc, byte[] bytes, long? editedAt = null)
     {
         var delta = bytes.Length - doc.Length;
         Exec($"UPDATE AspNetUsers SET Revision=Revision+1,Used=Used+{delta},ConcurrencyStamp={Id()} WHERE Id={doc.Owner}");
         doc.Revision = Number($"SELECT Revision FROM AspNetUsers WHERE Id={doc.Owner}");
         Exec($"""
-            UPDATE Documents SET Revision={doc.Revision},Operation={Guid.NewGuid()},Length={bytes.Length},Payload={vault.Seal(doc, bytes)}
+            UPDATE Documents SET Revision={doc.Revision},Operation={Guid.NewGuid()},Length={bytes.Length},Payload={vault.Seal(doc, bytes)},
+                EditedAt=coalesce({editedAt},EditedAt)
             WHERE Owner={doc.Owner} AND Kind='trip' AND [Key]={doc.Key}
             """);
         return doc.Revision;
@@ -77,6 +78,7 @@ internal sealed partial class Chat
         guest = Profile(s.Guest!),
         ownerKey = s.Owner == Me ? s.Resource : null,
         baseline = s.Baseline,
+        editedAt = Scalar($"SELECT EditedAt FROM Documents WHERE Owner={s.Owner} AND Kind='trip' AND [Key]={s.Resource}") as long?,
         revision = Number($"SELECT Revision FROM Documents WHERE Owner={s.Owner} AND Kind='trip' AND [Key]={s.Resource}")
     };
     private IResult ShareList() => Results.Ok(new { items = Rows($"""

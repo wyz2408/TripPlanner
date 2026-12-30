@@ -110,6 +110,7 @@ namespace TripCloud
                 db.Database.EnsureCreated();
                 db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
                 scope.ServiceProvider.GetRequiredService<Vault>().VerifyKey(db);
+                TripTime.Install(db, scope.ServiceProvider.GetRequiredService<Vault>(), scope.ServiceProvider.GetRequiredService<TimeProvider>());
             }
             // Compress only static resources and user-owned, non-reflecting trip downloads.
             app.UseWhen(c => HttpMethods.IsGet(c.Request.Method) &&

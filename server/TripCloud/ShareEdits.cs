@@ -34,7 +34,8 @@ internal sealed partial class Chat
             var hash = Accounts.Digest(s.Epoch + Ordered(JsonSerializer.SerializeToNode(e))!.ToJsonString());
             if (Receipt(s, e.OperationId, hash) is IResult replay) return replay;
             var doc = Original(s)!;
-            var file = JsonNode.Parse(vault.Open(doc))!.AsObject();
+            var original = vault.Open(doc);
+            var file = JsonNode.Parse(original)!.AsObject();
             var project = file.O("project");
             var part = Locate(project, e.Kind, e.Target);
             var locks = CurrentLocks(s);
@@ -129,7 +130,7 @@ internal sealed partial class Chat
                 return Fail("quota_exceeded", 507);
             if (!vault.HasRoom(bytes.Length)) return Fail("storage_low", 507);
             if (form && held!.Until <= Now) return Fail("lock_expired", 409);
-            var revision = Publish(doc, bytes);
+            var revision = Publish(doc, bytes, TripTime.SameContent(original, bytes) ? null : Now);
             Exec($"INSERT OR REPLACE INTO ShareObjects VALUES({s.Id},{e.Kind},{e.Target},{revision},{remove})");
             foreach (var child in children)
                 Exec($"INSERT OR REPLACE INTO ShareObjects VALUES({s.Id},'item',{child},{revision},{remove})");

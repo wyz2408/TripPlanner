@@ -27,7 +27,7 @@ public static class Sync
         var changes = await db.Documents.AsNoTracking()
             .Where(d => d.Owner == owner && d.Revision > cursor)
             .OrderBy(d => d.Revision).Take(100)
-            .Select(d => new { d.Kind, d.Key, d.Revision, d.Length, d.Expires, deleted = d.Length == 0, d.Operation })
+            .Select(d => new { d.Kind, d.Key, d.Revision, d.Length, d.Expires, deleted = d.Length == 0, d.Operation, d.EditedAt })
             .ToListAsync();
         return Results.Ok(new { changes, next = changes.LastOrDefault()?.Revision ?? cursor });
     }
@@ -62,7 +62,7 @@ public static class Sync
     }
 
     private static async Task<IResult> Upload(string kind, string key, long baseRevision, Guid operation,
-        long? recycledAt, HttpContext context, Store db, Vault vault, TimeProvider clock)
+        long? recycledAt, long? editedAt, HttpContext context, Store db, Vault vault, TimeProvider clock)
     {
         var request = context.Request;
         var avatar = kind == "profile" && key == "avatar";
@@ -85,7 +85,8 @@ public static class Sync
             body = normalized;
         }
         else if (!Valid(kind, key, body)) return Results.BadRequest(new { error = "invalid_document" });
-        return await Commit(kind, key, baseRevision, operation, recycledAt + Retention, body, context, db, vault);
+        return await Commit(kind, key, baseRevision, operation, recycledAt + Retention, body, context, db, vault,
+            editedAt is > 0 && editedAt <= now ? editedAt : now);
     }
 
     private static Task<IResult> Remove(string kind, string key, long baseRevision, Guid operation,
@@ -93,7 +94,7 @@ public static class Sync
         Commit(kind, key, baseRevision, operation, null, null, context, db, vault);
 
     private static async Task<IResult> Commit(string kind, string key, long baseRevision, Guid operation, long? expires,
-        byte[]? body, HttpContext context, Store db, Vault vault)
+        byte[]? body, HttpContext context, Store db, Vault vault, long? editedAt = null)
     {
         if (operation == Guid.Empty || baseRevision < 0) return Results.BadRequest();
         var device = context.CurrentDevice();
@@ -123,6 +124,9 @@ public static class Sync
             doc = new Document { Owner = user.Id, Kind = kind, Key = key };
             db.Documents.Add(doc);
         }
+        if (kind == "trip" && body != null && expires == null && doc.Expires == null &&
+            (doc.Payload == null || !TripTime.SameContent(vault.Open(doc), body)))
+            doc.EditedAt = editedAt;
         user.Used = used;
         doc.Revision = ++user.Revision;
         doc.Operation = operation;

@@ -32,6 +32,7 @@ public sealed class Document
     public Guid Operation { get; set; }
     public long Length { get; set; }
     public long? Expires { get; set; }
+    public long? EditedAt { get; set; }
     public byte[]? Payload { get; set; }
 }
 
