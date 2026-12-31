@@ -6,7 +6,7 @@ namespace Trip.WinUI.Views;
 
 public sealed class SettingsPage : Grid
 {
-    public SettingsPage(MainViewModel vm, Action back, Action? startTutorial = null)
+    public SettingsPage(MainViewModel vm, Action back, Action? startTutorial = null, Button? account = null)
     {
         Padding = new Thickness(32, 24, 32, 24); RowSpacing = 28;
         RowDefinitions.Add(new() { Height = GridLength.Auto }); RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
@@ -15,6 +15,7 @@ public sealed class SettingsPage : Grid
         Children.Add(header);
         Children.Add(new TextBlock { Text = "设置", FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center });
         var body = new StackPanel { Spacing = 22, MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Stretch };
+        if(account!=null)body.Children.Add(account);
         body.Children.Add(new TextBlock { Text = "外观", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
         var theme = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24 };
         var times = new StackPanel
@@ -197,7 +198,7 @@ public sealed class SettingsPage : Grid
         return (field, picker);
     }
 
-    static Border Panel(UIElement content)
+    internal static Border Panel(UIElement content)
     {
         var panel = new Border { Child = content, Padding = new Thickness(24), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1) };
         void Theme()

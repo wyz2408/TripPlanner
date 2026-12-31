@@ -48,6 +48,7 @@ public sealed class FormViewModel : ObservableObject
     public ObservableCollection<FormSection> Sections { get; } = [];
     string error = ""; public string Error { get => error; set => SetProperty(ref error, value); }
     public ICommand SaveCommand { get; }
+    public Action? Closed {get;set;}
     public event Action? Saved;
     public event Action<FormViewModel>? ChildRequested;
     public void OpenChild(FormViewModel child) => ChildRequested?.Invoke(child);

@@ -11,7 +11,7 @@ using Trip.Storage;
 
 namespace Trip.App.ViewModels;
 
-public sealed class MainViewModel : ObservableObject
+public sealed partial class MainViewModel : ObservableObject
 {
     readonly WorkspaceStore store; readonly Dialogs dialogs;
     readonly Dictionary<string, EditSession> sessions = [];
@@ -32,7 +32,7 @@ public sealed class MainViewModel : ObservableObject
     public string DayCaption => Day == null ? "先添加行程日，再安排活动与交通" : $"DAY {Planner.DayNumber(Project!, Day)} · {Day.S("date")}";
     public string DayNotes => Day?.S("notes") ?? "";
     public bool BudgetEnabled => Project?.Features().B("budget") ?? false;
-    public bool CanUndo => session?.CanUndo ?? false; public bool CanRedo => session?.CanRedo ?? false;
+    public bool CanUndo => Book is null ? session?.CanUndo ?? false : Book.Last!=null&&!Book.Redo; public bool CanRedo => Book?.Redo ?? session?.CanRedo ?? false;
     bool budgetDirty = true;
     public string View
     {
@@ -65,12 +65,13 @@ public sealed class MainViewModel : ObservableObject
     public IReadOnlyList<Choice> TypeFilters { get; } = new[] { new Choice("", "全部类别") }.Concat(Contract.Types.Select(x => new Choice(x.Key, x.Value))).ToList();
     public IReadOnlyList<Choice> StatusFilters { get; } = [new("", "全部状态"), new("pending", "待预订"), new("booked", "已预订")];
     public ObservableCollection<ProjectLink> Projects { get; } = [];
-    public IReadOnlyList<string> BookingPlatforms => store.State.BookingPlatforms;
+    public IReadOnlyList<string> BookingPlatforms => Cloud?.Docs.GetValueOrDefault(CloudLibrary.Platforms)?["value"]?["platforms"]?.AsArray().Select(x=>x!.GetValue<string>()).ToArray() ?? (IReadOnlyList<string>)store.State.BookingPlatforms;
     public async Task SaveBookingPlatforms(string text)
     {
         var names = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.CurrentCultureIgnoreCase).ToList();
         Contract.Require(names.All(name => name.Length <= 200), "每个平台名称最多 200 字。");
+        if(Cloud!=null){await Cloud.Edit(CloudLibrary.Platforms,J.Obj(new{format="trip-planner.booking-platforms",version=1,platforms=names}));return;}
         var previous = store.State.BookingPlatforms;
         store.State.BookingPlatforms = names;
         try { await store.PersistWorkspace(); }
@@ -157,6 +158,7 @@ public sealed class MainViewModel : ObservableObject
     }
     void SelectProject(string? id)
     {
+        CloudPath=null; Book=null;appliedCloudValue=null;
         var next = id != null ? sessions.GetValueOrDefault(id) : null;
         if (!ReferenceEquals(session, next)) session?.Suspend();
         session = next;
@@ -195,7 +197,7 @@ public sealed class MainViewModel : ObservableObject
         var links = store.State.Records.Select(r =>
         {
             bool exists = sessions.TryGetValue(r.Id, out var state);
-            return new ProjectLink(r.Id, exists ? state!.Name : Path.GetFileNameWithoutExtension(r.Path) + "（无法读取）", Project?.S("id") == r.Id, !exists);
+            return new ProjectLink(r.Id, exists ? state!.Name : Path.GetFileNameWithoutExtension(r.Path) + "（无法读取）", !IsCloud && Project?.S("id") == r.Id, !exists);
         }).ToList();
         if (Groups.Count == 0 || Projects.Count != links.Count ||
             Projects.Where((row, i) => row.Id != links[i].Id || row.Name != links[i].Name || row.Missing != links[i].Missing).Any())
@@ -280,6 +282,7 @@ public sealed class MainViewModel : ObservableObject
     static JsonObject FindItem(JsonObject p, string id) => FindEntry(p, id).Item;
     void Mutate(Action<JsonObject> change, Action? afterApply = null)
     {
+        CheckWritable();
         bool changed = session!.Apply(change);
         afterApply?.Invoke();
         if (changed) Changed();
@@ -289,7 +292,10 @@ public sealed class MainViewModel : ObservableObject
     {
         try
         {
+            if(Book!=null){_ = SharedShortcut("check",id,null,index,value);return;}
+            CheckWritable();
             if (!session!.Apply(p => FindItem(p, id).A("checks")[index]!["done"] = value)) return;
+            if(CloudPath!=null){Changed();return;}
             var project = Project!; pending[project.S("id")] = project.Copy(); Status = "未保存 · 正在准备保存";
             RefreshContent(refreshSummaries: false);
             OnPropertyChanged(nameof(Project));
@@ -297,11 +303,14 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception e) { Notice = e.Message; RefreshContent(refreshSummaries: false); }
     }
-    void Changed() { pending[Project!.S("id")] = Project!.Copy(); Status = "未保存 · 正在准备保存"; Refresh(); ScheduleSave(); }
+    void Changed() {
+        if(CloudPath!=null){SaveCloud();Refresh();return;}
+        pending[Project!.S("id")] = Project!.Copy(); Status = "未保存 · 正在准备保存"; Refresh(); ScheduleSave(); }
     void ScheduleSave() { debounce?.Cancel(); debounce = new(); var token = debounce.Token; _ = DebounceSave(token); }
     async Task DebounceSave(CancellationToken token) { try { await Task.Delay(300, token); await Flush(); } catch (OperationCanceledException) { } catch (Exception e) { Notice = e.Message; } }
     public async Task Flush()
     {
+        await cloudWrite;
         debounce?.Cancel();
         await saveGate.WaitAsync();
         try
@@ -321,7 +330,7 @@ public sealed class MainViewModel : ObservableObject
                     if (pending.TryGetValue(pair.Key, out var current) && ReferenceEquals(current, pair.Value))
                         pending.Remove(pair.Key);
                 }
-                Status = "已保存";
+                if(!IsCloud)Status = "已保存";
             }
             catch { Status = "保存失败 · 修改尚未保存"; throw; }
             finally { timer.Cancel(); }
@@ -351,15 +360,38 @@ public sealed class MainViewModel : ObservableObject
             if (pending.Count > 0) ScheduleSave();
         }
     }
-    void EditItem(string id) { var entry = FindEntry(Project!, id); dialogs.Show(Forms.Item(Project!, entry.Item.Copy(), entry.Day.S("id"), SaveItem, new BookingDraft { Platforms = BookingPlatforms })); }
+    void EditItem(string id) { if(Book!=null){_ = Execute("item-edit|"+id);return;} var entry = FindEntry(Project!, id); dialogs.Show(Forms.Item(Project!, entry.Item.Copy(), entry.Day.S("id"), SaveItem, new BookingDraft { Platforms = BookingPlatforms })); }
     static void ReplaceWith(JsonObject target, JsonObject source) { foreach (var key in target.Select(x => x.Key).ToList()) target.Remove(key); foreach (var prop in source) target[prop.Key] = prop.Value?.DeepClone(); }
 
-    public List<SearchHit> Search(string query) => ProjectSearch.Find(sessions.Values.Select(s => s.Project), query, Project?.S("id"));
+    readonly Dictionary<SearchHit,(CloudLibrary Library,string? Path,SharedBook? Book)> cloudHits=new(ReferenceEqualityComparer.Instance);
+    public List<SearchHit> Search(string query)
+    {
+        cloudHits.Clear();
+        var result=ProjectSearch.Find(sessions.Values.Select(s=>s.Project),query,Project?.S("id"));
+        if(Cloud is not {} lib)return result;
+        void Add(JsonObject project,string? path,SharedBook? book)
+        {
+            foreach(var hit in ProjectSearch.Find([project],query)){
+                var tagged=hit with{Context=(book==null?"云端 · ":"共享 · ")+hit.Context};
+                cloudHits[tagged]=(lib,path,book);result.Add(tagged);
+            }
+        }
+        foreach(var (key,row) in lib.Docs)
+            if(key.StartsWith("trip/")&&row["value"] is JsonObject p&&row.L("recycled")==0&&!lib.Shared(key))Add(p,key,null);
+        foreach(var book in lib.Books.Values)if(book.Project!=null)Add(book.Project,null,book);
+        return result.OrderByDescending(hit=>hit.Score).Take(40).ToList();
+    }
     public async Task Navigate(SearchHit hit)
     {
         try
         {
-            if (Project?.S("id") != hit.ProjectId) { await Flush(); Contract.Require(sessions.ContainsKey(hit.ProjectId), "此项目已无法读取。"); SelectProject(hit.ProjectId); await PersistUi(); }
+            if(cloudHits.TryGetValue(hit,out var target)){
+                await Flush();
+                Contract.Require(Cloud==target.Library&&target.Book?.Active!=false,"该行程已不可用");
+                if(target.Book!=null)await target.Book.Refresh();
+                OpenCloud(target.Path,target.Book);
+            }
+            else if (IsCloud || Project?.S("id") != hit.ProjectId) { await Flush(); Contract.Require(sessions.ContainsKey(hit.ProjectId), "此项目已无法读取。"); SelectProject(hit.ProjectId); await PersistUi(); }
             if (hit.DayId != "" && Project!.A("days").Objects().Any(d => d.S("id") == hit.DayId)) activeDay = hit.DayId;
             View = "itinerary"; Refresh(); selectedItem = hit.ItemId; OnPropertyChanged(nameof(SelectedItem));
             if (hit.ItemId != "") FocusItemRequested?.Invoke(hit.ItemId);
@@ -368,7 +400,7 @@ public sealed class MainViewModel : ObservableObject
     }
 
     // Version history of the current project (local snapshots, see ProjectHistory).
-    string CurrentId => Project?.S("id") ?? throw new InvalidOperationException("没有打开的项目。");
+    string CurrentId => IsCloud ? throw new InvalidOperationException("版本历史仅适用于本地行程") : Project?.S("id") ?? throw new InvalidOperationException("没有打开的项目。");
     public Task<List<HistoryEntry>> HistoryEntries() => store.Local.History.List(CurrentId);
     public Task<JsonObject> HistoryVersion(HistoryEntry entry) => store.Local.History.Read(CurrentId, entry.Id);
     public async Task SaveVersion(string label) { await Flush(); await store.Local.History.Record(Project!, Contract.Write(Project!), "named", label.Trim() == "" ? "手动保存" : label); }
@@ -427,8 +459,10 @@ public sealed class MainViewModel : ObservableObject
     public void Reorder(string id, string? before)
     {
         if (id == before) return;
+        if(Book!=null){_=SharedShortcut("move",id,before);return;}
         try
         {
+            CheckWritable();
             int destination = -1;
             session!.Apply(p =>
             {
@@ -457,6 +491,10 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             var parts = (raw ?? "").Split('|', 2); var action = parts[0]; var arg = parts.Length > 1 ? parts[1] : selectedItem ?? "";
+            if(Book!=null && await HandleShared(action,arg)) return;
+            if(CloudPath!=null&&action is "undo" or "redo")CheckWritable();
+            if(IsCloud && action=="reload")return;
+            if(IsCloud && action=="save-as"){await ExportTrip();return;}
             switch (action)
             {
                 case "new": dialogs.Show(Forms.Project(Planner.Create(""), async p => { Contract.Validate(p); await store.Save(p); sessions[p.S("id")] = new(p); SelectProject(p.S("id")); }, true)); break;
@@ -466,9 +504,9 @@ public sealed class MainViewModel : ObservableObject
                 case "settings":
                     if (Project != null)
                     {
-                        var pid = Project.S("id"); RateQuote? fetched = null; var last = store.Local.Rates(pid);
+                        var pid = Project.S("id"); RateQuote? fetched = null; var last = IsCloud?null:store.Local.Rates(pid);
                         var updater = new RateUpdater(async codes => fetched = await Rates.Fetch(codes), last == null ? "" : $"{last.Date} · {last.Source}");
-                        dialogs.Show(Forms.Project(Project.Copy(), async p => { Mutate(current => ReplaceWith(current, p)); if (fetched != null) await store.Local.SaveRates(pid, new(fetched.Source, fetched.Date, DateTime.UtcNow)); }, false, updater, budgetOnly: action == "budget-settings"));
+                        dialogs.Show(Forms.Project(Project.Copy(), async p => { Mutate(current => ReplaceWith(current, p)); if (!IsCloud && fetched != null) await store.Local.SaveRates(pid, new(fetched.Source, fetched.Date, DateTime.UtcNow)); }, false, updater, budgetOnly: action == "budget-settings"));
                     }
                     break;
                 case "save": await Flush(); Notice = "项目已保存"; break;

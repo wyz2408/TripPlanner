@@ -19,6 +19,33 @@ namespace Trip.WinUI.Checks;
 // This mode is compiled only in Debug; it never loads the normal user's workspace.
 public static class NativeUiChecks
 {
+    public static async Task RunCloud(string output)
+    {
+        var main=App.Main;
+        var root=main.RootElement;
+        try{
+            await Task.Delay(350);
+            main.ShowSettings();
+            await Task.Delay(500);
+            var account=All<Button>(root).First(b=>All<TextBlock>(b).Any(t=>t.Text=="账户与云服务"));
+            ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(account).GetPattern(PatternInterface.Invoke)).Invoke();
+            await Task.Delay(500);
+            if(!All<PasswordBox>(root).Any())throw new Exception("未进入登录界面");
+            await Capture(root,output,"cloud-login");
+            var register=All<Button>(root).First(b=>b.Content as string=="注册账户");
+            ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(register).GetPattern(PatternInterface.Invoke)).Invoke();
+            await Task.Delay(250);
+            if(!All<TextBox>(root).Any(t=>t.Text.StartsWith("trip_")&&t.ActualHeight>0))throw new Exception("未显示 TripID");
+            await Capture(root,output,"cloud-register");
+            if(int.TryParse(Environment.GetEnvironmentVariable("TRIP_UI_LOOPBACK"),out int port))
+                await main.VerifyCloudWindow(port,name=>Capture(root,output,name));
+            main.CloseUtility();
+            await Task.Delay(350);
+            if(main.ViewModel.Items.Count==0)throw new Exception("本地项目恢复失败");
+            File.WriteAllText(Path.Combine(output,"cloud-check.txt"),"PASS");
+        }catch(Exception e){File.WriteAllText(Path.Combine(output,"cloud-check.txt"),e.ToString());}
+    }
+
     public static async Task RunStartup(string output)
     {
         var root = App.Main.RootElement;

@@ -21,18 +21,20 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654"/>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0"/>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1"/>
+    <PackageReference Include="ZXing.Net" Version="0.16.11"/>
     <ProjectReference Include="..\Trip.Core\Trip.Core.csproj"/>
     <ProjectReference Include="..\Trip.Storage\Trip.Storage.csproj"/>
     <ProjectReference Include="..\Trip.Pdf\Trip.Pdf.csproj"/>
     <Compile Include="..\Trip.App\ViewModels\*.cs" Link="ViewModels\%(Filename)%(Extension)"/>
   </ItemGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <Compile Include="..\..\tests\Trip.WinUI.Checks\CloudWindowChecks.cs" Link="Checks\CloudWindowChecks.cs"/>
     <Compile Include="..\..\tests\Trip.WinUI.Checks\NativeUiChecks.cs" Link="Checks\NativeUiChecks.cs"/>
   </ItemGroup>
   <Target Name="PublishNativeXamlResources" AfterTargets="Publish">
     <ItemGroup>
-      <NativeXamlArtifact Include="$(TargetDir)**\*.xbf;$(TargetDir)$(AssemblyName).pri" />
+      <NativeXamlArtifact Include="$(TargetDir)**\*.xbf;$(TargetDir)$(AssemblyName).pri"/>
     </ItemGroup>
-    <Copy SourceFiles="@(NativeXamlArtifact)" DestinationFolder="$(PublishDir)%(NativeXamlArtifact.RecursiveDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(NativeXamlArtifact)" DestinationFolder="$(PublishDir)%(NativeXamlArtifact.RecursiveDir)" SkipUnchangedFiles="true"/>
   </Target>
 </Project>

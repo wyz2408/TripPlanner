@@ -37,7 +37,8 @@ public partial class App : Application
                 Main.Close();
                 return;
             }
-            if (arguments.Contains("--hover-probe")) Trip.WinUI.Checks.NativeUiChecks.StartHoverProbe(output);
+            if (arguments.Contains("--cloud-check")) await Trip.WinUI.Checks.NativeUiChecks.RunCloud(output);
+            else if (arguments.Contains("--hover-probe")) Trip.WinUI.Checks.NativeUiChecks.StartHoverProbe(output);
             else if (arguments.Contains("--pdf-hover-only")) await Trip.WinUI.Checks.NativeUiChecks.RunPdfHover(output);
             else if (arguments.Contains("--drop-scroll")) await Main.VerifyDropViewport(output);
             else if (arguments.Contains("--polish-only")) await Trip.WinUI.Checks.NativeUiChecks.RunPolish(output);

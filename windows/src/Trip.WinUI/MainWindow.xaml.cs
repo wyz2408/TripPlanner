@@ -74,10 +74,11 @@ public sealed partial class MainWindow : Window
     public MainWindow(MainViewModel vm)
     {
         ViewModel = vm; InitializeComponent();
+        Activated+=(_,args)=>{windowActive=args.WindowActivationState!=WindowActivationState.Deactivated;if(windowActive&&InChat)_=Guard(ReadVisible);};
         themeClock = DispatcherQueue.CreateTimer();
         themeClock.Interval = TimeSpan.FromSeconds(1);
         themeClock.Tick += (_, _) => vm.RefreshTheme();
-        Closed += (_, _) => themeClock.Stop();
+        Closed += (_, _) => {themeClock.Stop(); StopCloud();};
         pdfIdle = DispatcherQueue.CreateTimer();
         pdfIdle.IsRepeating = false;
         pdfIdle.Interval = TimeSpan.FromMilliseconds(250);
@@ -301,7 +302,7 @@ public sealed partial class MainWindow : Window
         Shell.IsEnabled = false;
         SearchBox.IsEnabled = false;
         UpdateUi();
-        try { await ViewModel.Initialize(path); }
+        try { await ViewModel.Initialize(path); StartCloud(); }
         finally
         {
             loadingWorkspace = false;
@@ -387,7 +388,7 @@ public sealed partial class MainWindow : Window
         AnimateModulePositions(positions);
         if (visible) Motion.Fade(DayNotesText);
     }
-    internal void ShowSettings() => OpenUtility(new SettingsPage(ViewModel, CloseUtility, () => ShowTutorial(CloseUtility)));
+    internal void ShowSettings() => OpenUtility(new SettingsPage(ViewModel, CloseUtility, () => ShowTutorial(CloseUtility),AccountButton()));
     void OnHistory(object sender, RoutedEventArgs e) => ShowHistoryProjects();
 
     void ShowHistoryProjects()
@@ -418,7 +419,7 @@ public sealed partial class MainWindow : Window
                 projects.IsHitTestVisible = false;
                 try
                 {
-                    if (ViewModel.Project?.S("id") != project.Id)
+                    if (ViewModel.IsCloud || ViewModel.Project?.S("id") != project.Id)
                         await ViewModel.Execute("project|" + project.Id);
                     else
                         await ViewModel.Flush();
@@ -650,7 +651,7 @@ public sealed partial class MainWindow : Window
     void OnSelectDay(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: DayLink day }) ViewModel.SelectedDay = day; }
     async void OnItemAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action, DataContext: ItemRow row }) { var positions = action is "up" or "down" ? CaptureModulePositions() : null; await ViewModel.Execute(action + "|" + row.Id); if (positions != null) AnimateModulePositions(positions); } }
     async void OnBookingAction(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { Tag: string action, DataContext: BookingRow row }) await ViewModel.Execute(action + "|" + row.Id); }
-    async void OnProject(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ProjectLink row }) { CloseUtility(); await ViewModel.Execute("project|" + row.Id); } }
+    async void OnProject(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ProjectLink row }) { CloseUtility(); await ViewModel.Execute("project|" + row.Id); if(connection!=null)RenderCloudLinks(); } }
     void Menu(FrameworkElement target, IEnumerable<(string Label, string Action)> actions, Windows.Foundation.Point? position = null) { var flyout = new MenuFlyout { ShouldConstrainToRootBounds = true }; foreach (var (label, command) in actions) { var item = new MenuFlyoutItem { Text = label }; item.Click += async (_, _) => await ViewModel.Execute(command); flyout.Items.Add(item); } if (position is { } point) flyout.ShowAt(target, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point }); else flyout.ShowAt(target); }
     static IEnumerable<(string Label, string Action)> ModuleActions(ItemRow row)
     {
@@ -661,7 +662,8 @@ public sealed partial class MainWindow : Window
     }
     void OnItemMenu(object sender, RoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ItemRow row } target) Menu(target, ModuleActions(row)); }
 
-    void OnProjectMenu(object sender, RightTappedRoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ProjectLink row } target) { e.Handled = true; Menu(target, new[] { ("打开", "project"), ("复制项目", "project-copy"), ("另存为", "project-save-as"), ("删除项目", "project-delete") }.Select(x => (x.Item1, x.Item2 + "|" + row.Id))); } }
+    void OnProjectMenu(object sender, RightTappedRoutedEventArgs e) { if (sender is FrameworkElement { DataContext: ProjectLink row } target) { e.Handled = true; LocalMenu(target,row); } }
+
     string shownNotice = "";
     int noticeRevision;
     async void UpdateToast()

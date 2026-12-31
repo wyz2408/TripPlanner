@@ -26,15 +26,18 @@ public sealed class Dialogs
                 await ShowModulePicker(form);
                 return;
             }
+            var vm=NativeApp.Main.ViewModel;
+            var original=vm.Project;
+            var guard=vm.IsCloud&&vm.Book==null;
             using var editor = new FormEditor(form);
             var dialog = new PlannerDialog { Title = new TextBlock { Text = form.Title, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold }, Content = editor, CloseButtonText = "取消", PrimaryButtonText = form.SubmitLabel, DefaultButton = ContentDialogButton.Primary, XamlRoot = NativeApp.Main.RootElement.XamlRoot, RequestedTheme = NativeApp.Main.RootElement.RequestedTheme };
             dialog.Resources["ContentDialogMaxWidth"] = 760d; bool saved = false;
             form.Saved += () => saved = true;
-            dialog.PrimaryButtonClick += async (_, e) => { var deferral = e.GetDeferral(); e.Cancel = true; try { await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)form.SaveCommand).ExecuteAsync(null); if (saved) { e.Cancel = false; } } finally { deferral.Complete(); } };
+            dialog.PrimaryButtonClick += async (_, e) => { var deferral = e.GetDeferral(); e.Cancel = true; try { if(guard&&!ReferenceEquals(original,vm.Project)){form.Error="云端行程已更新，当前表单已暂停保存。请保留输入，重新打开核对。";return;} await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)form.SaveCommand).ExecuteAsync(null); if (saved) { e.Cancel = false; } } finally { deferral.Complete(); } };
             await dialog.ShowAsync();
         }
         catch (Exception e) { NativeApp.Main.Report(e.Message); }
-        finally { showing = false; if (afterDialog.TryDequeue(out var next)) NativeApp.Main.DispatcherQueue.TryEnqueue(() => next()); }
+        finally { form.Closed?.Invoke(); showing = false; if (afterDialog.TryDequeue(out var next)) NativeApp.Main.DispatcherQueue.TryEnqueue(() => next()); }
     }
     async Task ShowModulePicker(FormViewModel form)
     {

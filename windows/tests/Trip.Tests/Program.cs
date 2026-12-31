@@ -38,6 +38,34 @@ internal static class Program
     static async Task Run()
     {
         var sample = Contract.Read(File.ReadAllText(Path.Combine(root, "reference", "handoff", "杭州三日示例.trip"))); var p = Fixture();
+        Test("云端平台三方合并不复活已删平台",()=>{
+            JsonObject Body(params string[] names)=>J.Obj(new{platforms=names});
+            var merged=CloudLibrary.MergePlatforms(Body("携程","美团"),Body("美团"),Body("携程","美团","铁路12306"));
+            Check(JsonNode.DeepEquals(merged,Body("美团","铁路12306")));
+        });
+        Test("云端独立模块按 ID 合并，冲突排序与删改拒绝",()=>{
+            var a=p.Copy();var b=p.Copy();
+            var left=a.A("days")[0]!.A("items");var right=b.A("days")[0]!.A("items");
+            left[0]!["notes"]="本地";right[1]!["notes"]="远端";
+            var merged=CloudLibrary.Merge(p,a,b)!.A("days")[0]!.A("items");
+            Check(merged[0]!.S("notes")=="本地"&&merged[1]!.S("notes")=="远端");
+            left.RemoveAt(1);Reject(()=>CloudLibrary.Merge(p,a,b));
+            right.RemoveAt(2);Reject(()=>CloudLibrary.Merge(p,a,b));
+        });
+        Test("云端不得按错误项目 ID 或新版格式载入",()=>{
+            var bytes=System.Text.Encoding.UTF8.GetBytes(Contract.Write(p));
+            Reject(()=>CloudLibrary.Decode("trip/"+CloudData.Key("other"),bytes));
+            var path="trip/"+CloudData.Key(p.S("id"));
+            var data=JsonNode.Parse(bytes)!;data["version"]=7;
+            Reject(()=>CloudLibrary.Decode(path,System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(data)));
+        });
+        Test("共享差异保留显式空金额并整体替换时间",()=>{
+            var old=J.Obj(new{cost=new{amount=1},schedule=new{mode="period",label="早晨"},notes="备注"});
+            var changed=old.Copy();changed["cost"]=null;changed["schedule"]=J.Obj(new{mode="none"});
+            var patch=SharedBook.Patch(old,changed);
+            Check(patch.ContainsKey("cost")&&patch["cost"]==null&&!patch.ContainsKey("notes")&&patch.O("schedule").Count==1);
+        });
+        if(Environment.GetEnvironmentVariable("TRIP_TEST_CLOUD_DLL") is {} dll)await TestAsync("云端本地联调",()=>CloudChecks.Run(dll,p));
         Test("示例三日11项、预算712及无损往返", () => { Check(sample.A("days").Count == 3 && sample.Entries().Count() == 11); Check(Planner.Sum(sample).Total == 712); Check(JsonNode.DeepEquals(sample, Contract.Read(Contract.Write(sample)))); });
         Test("返程反转路线、分程时长和时区，撤销恢复去程", () =>
         {
