@@ -78,7 +78,13 @@ public sealed partial class MainWindow : Window
         themeClock = DispatcherQueue.CreateTimer();
         themeClock.Interval = TimeSpan.FromSeconds(1);
         themeClock.Tick += (_, _) => vm.RefreshTheme();
-        Closed += (_, _) => {themeClock.Stop(); StopCloud();};
+        Closed += (_, _) =>
+        {
+            closing = true;
+            vm.PropertyChanged -= OnChanged;
+            themeClock.Stop();
+            StopCloud();
+        };
         pdfIdle = DispatcherQueue.CreateTimer();
         pdfIdle.IsRepeating = false;
         pdfIdle.Interval = TimeSpan.FromMilliseconds(250);
@@ -280,8 +286,7 @@ public sealed partial class MainWindow : Window
 
     void ConfigureTitleBar()
     {
-        if (!AppWindowTitleBar.IsCustomizationSupported()) return;
-        var titleBar = AppWindow.TitleBar;
+        if (closing || !AppWindowTitleBar.IsCustomizationSupported() || AppWindow?.TitleBar is not { } titleBar) return;
         var background = titleBackdropVisible ? Colors.Transparent : ((SolidColorBrush)Palette.Get("UtilitySurfaceBrush", Root)).Color;
         titleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         titleBar.BackgroundColor = titleBar.InactiveBackgroundColor = background;
@@ -292,6 +297,7 @@ public sealed partial class MainWindow : Window
 
     public void UpdateTitleBar()
     {
+        if (closing) return;
         ConfigureTitleBar();
         RefreshThemeSurfacesIfChanged();
     }

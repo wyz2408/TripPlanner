@@ -26,7 +26,28 @@ public sealed partial class MainWindow
         TitleBrand.SizeChanged += (_, _) => PositionSearch();
         // Follows the sidebar width frame by frame while it animates.
         PaneContent.SizeChanged += (_, _) => PositionSearch();
-        Root.Loaded += (_, _) => { PositionSearch(); Root.XamlRoot.Changed += (_, _) => UpdateTitleBarRegions(); };
+        XamlRoot? searchRoot = null;
+        void DetachSearchRoot()
+        {
+            if (searchRoot != null) searchRoot.Changed -= OnRootChanged;
+            searchRoot = null;
+        }
+        void OnRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => UpdateTitleBarRegions();
+        Root.Loaded += (_, _) =>
+        {
+            if (closing) return;
+            DetachSearchRoot();
+            searchRoot = Root.XamlRoot;
+            if (searchRoot != null) searchRoot.Changed += OnRootChanged;
+            PositionSearch();
+        };
+        Root.Unloaded += (_, _) => DetachSearchRoot();
+        Closed += (_, _) =>
+        {
+            DetachSearchRoot();
+            searchSettle.Stop();
+            ViewModel.FocusItemRequested -= FocusItem;
+        };
         ViewModel.FocusItemRequested += FocusItem;
     }
 
@@ -34,6 +55,7 @@ public sealed partial class MainWindow
     // of the app name on the left and the caption buttons (title-bar padding) on the right.
     internal void PositionSearch()
     {
+        if (closing || !Root.IsLoaded) return;
         double total = TitleDrag.ActualWidth; if (total <= 0) return;
         double pane = Shell.OpenPaneLength;
         double padLeft = TitleDrag.Padding.Left, minX = padLeft + TitleBrand.ActualWidth + 16, maxRight = total - TitleDrag.Padding.Right - 8;
@@ -46,11 +68,13 @@ public sealed partial class MainWindow
 
     void UpdateTitleBarRegions()
     {
-        if (SearchBox.XamlRoot == null || SearchBox.ActualWidth <= 0) return;
-        double scale = SearchBox.XamlRoot.RasterizationScale;
+        // A queued layout callback can run after the native window has been destroyed.
+        if (closing || !SearchBox.IsLoaded || SearchBox.XamlRoot is not { } root ||
+            SearchBox.ActualWidth <= 0 || SearchBox.ActualHeight <= 0 || AppWindow is not { } window) return;
+        double scale = root.RasterizationScale;
         var origin = SearchBox.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
         var rect = new RectInt32((int)Math.Round(origin.X * scale), (int)Math.Round(origin.Y * scale), (int)Math.Round(SearchBox.ActualWidth * scale), (int)Math.Round(SearchBox.ActualHeight * scale));
-        InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(NonClientRegionKind.Passthrough, [rect]);
+        InputNonClientPointerSource.GetForWindowId(window.Id)?.SetRegionRects(NonClientRegionKind.Passthrough, [rect]);
     }
 
     void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
