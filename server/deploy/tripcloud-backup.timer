@@ -1,0 +1,7 @@
+[Unit]
+Description=TripCloud daily recovery snapshot
+[Timer]
+OnCalendar=*-*-* 04:30:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

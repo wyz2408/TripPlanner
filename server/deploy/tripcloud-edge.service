@@ -1,0 +1,22 @@
+[Unit]
+Description=TripCloud HTTPS gateway
+Wants=network-online.target
+After=network-online.target
+[Service]
+User=tripedge
+Group=tripedge
+WorkingDirectory=/opt/tripcloud-edge
+ExecStart=/opt/tripcloud-edge/caddy run --config /opt/tripcloud-edge/Caddyfile
+Environment=HOME=/var/lib/tripedge
+Environment=GOMEMLIMIT=85MiB
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tripedge
+ProtectHome=yes
+NoNewPrivileges=true
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

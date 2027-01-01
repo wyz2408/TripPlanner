@@ -1,0 +1,33 @@
+[Unit]
+Description=Tripplaner account and sync service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tripcloud
+Group=tripcloud
+WorkingDirectory=/opt/tripcloud
+StateDirectory=tripcloud
+StateDirectoryMode=0700
+Environment=Cloud__Directory=/var/lib/tripcloud
+EnvironmentFile=/etc/tripcloud/credentials
+ExecStart=/opt/tripcloud/TripCloud
+UMask=0077
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryHigh=220M
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target
